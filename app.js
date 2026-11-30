@@ -193,24 +193,105 @@ function gisLoaded() {
   checkReady();
 }
 
+function getSavedToken() {
+  const raw = localStorage.getItem('gapi_token') || sessionStorage.getItem('gapi_token');
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw);
+    if (parsed.expires_at && Date.now() > parsed.expires_at) {
+      localStorage.removeItem('gapi_token');
+      sessionStorage.removeItem('gapi_token');
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function saveTokenData(tokenObj) {
+  if (!tokenObj || !tokenObj.access_token) return;
+  const expiresIn = parseInt(tokenObj.expires_in, 10) || 3500;
+  const data = {
+    ...tokenObj,
+    expires_at: tokenObj.expires_at || (Date.now() + (expiresIn - 60) * 1000),
+  };
+  const str = JSON.stringify(data);
+  localStorage.setItem('gapi_token', str);
+  sessionStorage.setItem('gapi_token', str);
+}
+
+// Captura el token si regresamos de OAuth redirect en el mismo navegador (Android PWA)
+function captureHashToken() {
+  if (!window.location.hash || !window.location.hash.includes('access_token=')) return;
+  const params = new URLSearchParams(window.location.hash.substring(1));
+  const accessToken = params.get('access_token');
+  if (accessToken) {
+    saveTokenData({
+      access_token: accessToken,
+      token_type: params.get('token_type') || 'Bearer',
+      expires_in: params.get('expires_in') || '3600',
+    });
+    history.replaceState(null, '', window.location.pathname + window.location.search);
+  }
+}
+captureHashToken();
+
+function isMobileOrStandalone() {
+  return window.matchMedia('(display-mode: standalone)').matches ||
+    window.navigator.standalone === true ||
+    /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+}
+
+function startRedirectSignIn() {
+  const redirectUri = window.location.origin + window.location.pathname.replace(/\/$/, '');
+  const authUrl = new URL('https://accounts.google.com/o/oauth2/v2/auth');
+  authUrl.searchParams.set('client_id', CONFIG.CLIENT_ID);
+  authUrl.searchParams.set('redirect_uri', redirectUri);
+  authUrl.searchParams.set('response_type', 'token');
+  authUrl.searchParams.set('scope', CONFIG.SCOPES + ' openid email profile');
+  authUrl.searchParams.set('include_granted_scopes', 'true');
+  authUrl.searchParams.set('prompt', 'select_account');
+  window.location.assign(authUrl.toString());
+}
+
 function checkReady() {
-  if (state.gapiReady && state.gisReady) {
-    const savedToken = sessionStorage.getItem('gapi_token');
+  if (state.gapiReady && (state.gisReady || isMobileOrStandalone())) {
+    const savedToken = getSavedToken();
     if (savedToken) {
-      gapi.client.setToken(JSON.parse(savedToken));
+      gapi.client.setToken(savedToken);
       onSignedIn();
     }
   }
 }
 
+function reauth() {
+  localStorage.removeItem('gapi_token');
+  sessionStorage.removeItem('gapi_token');
+  if (isMobileOrStandalone() || !state.tokenClient) {
+    startRedirectSignIn();
+  } else {
+    state.tokenClient.requestAccessToken({ prompt: '' });
+  }
+}
+
 function signIn() {
   if (!CONFIG.CLIENT_ID || !CONFIG.SHEET_ID) { showSetup(); return; }
+  // En Android / PWA standalone el popup se cierra solo; usar redirección en la misma ventana
+  if (isMobileOrStandalone() || !state.tokenClient) {
+    startRedirectSignIn();
+    return;
+  }
   state.tokenClient.requestAccessToken({ prompt: '' });
 }
 
 function signOut() {
   const token = gapi.client.getToken();
-  if (token) { google.accounts.oauth2.revoke(token.access_token); gapi.client.setToken(null); }
+  if (token) {
+    try { google.accounts.oauth2.revoke(token.access_token); } catch {}
+    gapi.client.setToken(null);
+  }
+  localStorage.removeItem('gapi_token');
   sessionStorage.removeItem('gapi_token');
   state.user = null;
   state.rows = [];
@@ -220,12 +301,13 @@ function signOut() {
 async function onSignedIn() {
   try {
     showLoading(true);
-    sessionStorage.setItem('gapi_token', JSON.stringify(gapi.client.getToken()));
+    saveTokenData(gapi.client.getToken());
 
     const resp = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
       headers: { Authorization: `Bearer ${gapi.client.getToken().access_token}` }
     });
     if (!resp.ok) {
+      localStorage.removeItem('gapi_token');
       sessionStorage.removeItem('gapi_token');
       gapi.client.setToken(null);
       showAuth();
@@ -396,7 +478,7 @@ async function loadLastAmountsFromSheet() {
     if (cached) lastAmounts = JSON.parse(cached);
     console.warn('Error leyendo últimos montos:', e);
     if (e.status === 401) {
-      state.tokenClient.requestAccessToken({ prompt: '' });
+      reauth();
     } else {
       const msg = e?.result?.error?.message || 'No se pudo leer el Google Sheet';
       showToast(msg, 'error');
@@ -438,7 +520,7 @@ async function loadPeriodFromSheet(forceRefresh = false) {
     console.error('Error en loadPeriodFromSheet:', e);
     if (e.status === 401) {
       showToast('Sesión expirada — reconectando…', 'error');
-      state.tokenClient.requestAccessToken({ prompt: '' });
+      reauth();
     } else {
       const msg = e?.result?.error?.message || 'Error al leer la hoja';
       showToast(msg, 'error');
@@ -518,7 +600,7 @@ async function saveToSheet() {
   } catch (e) {
     console.error(e);
     if (e.status === 401) {
-      state.tokenClient.requestAccessToken({ prompt: '' });
+      reauth();
     } else {
       showToast('Error al guardar. Verifica permisos.', 'error');
     }
