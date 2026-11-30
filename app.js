@@ -71,6 +71,8 @@ let lastAmounts = {
 // ══════════════════════════════════════════════
 // ESTADO
 // ══════════════════════════════════════════════
+const DEFAULT_SUELDO = 25523;
+
 let state = {
   user: null,
   tokenClient: null,
@@ -79,7 +81,7 @@ let state = {
   sheetRows: null,   // caché en memoria de todas las filas del Sheet (sin header)
   colMap: null,      // mapa dinámico columna -> índice basado en fila 1
   rows: [],
-  sueldo: 22595,
+  sueldo: DEFAULT_SUELDO,
   notas: '',
   period: getCurrentPeriod(),
   saving: false,
@@ -399,6 +401,7 @@ async function loadPeriodFromSheet(forceRefresh = false) {
 
     state.rows = [];
     state.notas = '';
+    state.sueldo = DEFAULT_SUELDO;
 
     rows.forEach((row, ri) => {
       const rowDate = parseSheetDate(row[0]);
