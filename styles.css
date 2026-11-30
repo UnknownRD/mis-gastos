@@ -63,9 +63,25 @@ body {
 .btn-top-sheet {
   font-size: 11px; font-weight: 600; color: #34d399; text-decoration: none;
   background: var(--success-soft); border: 1px solid rgba(16, 185, 129, 0.35);
-  border-radius: 99px; padding: 4px 10px; transition: all 0.15s; white-space: nowrap;
+  border-radius: 99px; padding: 4px 10px; transition: all 0.15s; white-space: nowrap; cursor: pointer;
 }
 .btn-top-sheet:hover { background: var(--success); color: #052e16; }
+.btn-top-cols {
+  font-size: 11px; font-weight: 600; color: #a5b4fc;
+  background: var(--primary-soft); border: 1px solid rgba(99, 102, 241, 0.35);
+  border-radius: 99px; padding: 4px 10px; transition: all 0.15s; white-space: nowrap; cursor: pointer;
+}
+.btn-top-cols:hover { background: var(--primary); color: #fff; }
+.col-mgr-row {
+  display: flex; align-items: center; gap: 8px; padding: 8px 0;
+  border-bottom: 1px solid var(--border);
+}
+.col-mgr-row:last-child { border-bottom: none; }
+.col-mgr-row input {
+  flex: 1; background: var(--surface-2); border: 1px solid var(--border);
+  border-radius: 8px; padding: 7px 10px; color: var(--text); font-size: 13px; outline: none;
+}
+.col-mgr-row input:focus { border-color: var(--primary); }
 #user-avatar { width: 28px; height: 28px; border-radius: 50%; border: 1.5px solid var(--primary); object-fit: cover; }
 #btn-signout {
   font-size: 11px; font-weight: 600; color: var(--muted);

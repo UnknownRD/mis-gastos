@@ -27,6 +27,7 @@
     <h1>Pagos <span>Recurrentes</span></h1>
   </div>
   <div id="user-info" class="hidden">
+    <button id="btn-cols-menu" type="button" onclick="openColumnsModal()" class="btn-top-cols" title="Agregar, renombrar o eliminar columnas">⚙️ Columnas</button>
     <button id="btn-open-sheet" type="button" onclick="openSheetModal()" class="btn-top-sheet" title="Ver hoja de cálculo aquí">📊 Sheet</button>
     <img id="user-avatar" src="" alt="" onerror="this.style.display='none'" />
     <span id="user-name" style="font-size:12px;color:var(--muted);font-weight:500"></span>
@@ -106,7 +107,7 @@
     <button onclick="showSetup()" style="background:none;border:none;color:var(--muted);font-size:12px;cursor:pointer;text-decoration:underline">
       ⚙ Configurar Sheet / Client ID
     </button>
-    <div style="font-size:10px;color:var(--muted);opacity:0.6">v21</div>
+    <div style="font-size:10px;color:var(--muted);opacity:0.6">v22</div>
   </div>
 </div>
 
@@ -134,6 +135,26 @@
       <input id="sheet-search" type="text" placeholder="🔍 Filtrar por fecha, nota o monto…" oninput="renderSheetModalTable()" />
     </div>
     <div id="sheet-modal-body" class="sheet-modal-body"></div>
+  </div>
+</div>
+
+<!-- ══════════════════════════════════════
+     MODAL: Gestionar Columnas
+═══════════════════════════════════════ -->
+<div id="cols-modal" class="sheet-modal hidden" onclick="if(event.target===this) closeColumnsModal()">
+  <div class="sheet-modal-box" style="max-width:520px">
+    <div class="sheet-modal-head">
+      <div>
+        <h3>⚙️ Gestionar columnas</h3>
+        <p style="font-size:11px;color:var(--muted)">Agrega, renombra o elimina columnas de tu Google Sheet</p>
+      </div>
+      <button class="btn-secondary" style="padding:6px 10px;font-size:12px" onclick="closeColumnsModal()">✕ Cerrar</button>
+    </div>
+    <div class="sheet-modal-toolbar" style="display:flex;gap:8px">
+      <input id="new-col-name" type="text" placeholder="Nombre de nueva columna (ej: Agua, Gimnasio)…" />
+      <button class="btn-primary" style="flex:0 0 auto;padding:8px 14px" onclick="addColumnFromMenu()">+ Agregar</button>
+    </div>
+    <div id="cols-modal-body" class="sheet-modal-body" style="padding:12px 16px"></div>
   </div>
 </div>
 

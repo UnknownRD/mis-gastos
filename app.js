@@ -1383,7 +1383,128 @@ function renderSheetModalTable() {
   `;
 }
 
-async function deleteSheetColumn(colIdx) {
+// ══════════════════════════════════════════════
+// MENÚ GESTIONAR COLUMNAS (AGREGAR / RENOMBRAR / ELIMINAR)
+// ══════════════════════════════════════════════
+async function openColumnsModal() {
+  const modal = document.getElementById('cols-modal');
+  if (!modal) return;
+  modal.classList.remove('hidden');
+  if (!state.sheetHeaders) {
+    try {
+      showLoading(true);
+      await fetchAllSheetRows(true);
+    } finally {
+      showLoading(false);
+    }
+  }
+  renderColumnsModal();
+}
+
+function closeColumnsModal() {
+  document.getElementById('cols-modal')?.classList.add('hidden');
+}
+
+function renderColumnsModal() {
+  const body = document.getElementById('cols-modal-body');
+  if (!body) return;
+  const headers = state.sheetHeaders || SHEET_COLUMNS;
+
+  const editableItems = headers
+    .map((h, idx) => ({ name: String(h || '').trim(), idx }))
+    .filter(item => item.idx > 0 && item.name && !SYSTEM_COLUMNS.has(normCol(item.name)));
+
+  if (editableItems.length === 0) {
+    body.innerHTML = '<div style="text-align:center;color:var(--muted);padding:20px;font-size:13px">No hay columnas editables cargadas.</div>';
+    return;
+  }
+
+  body.innerHTML = editableItems.map(item => `
+    <div class="col-mgr-row">
+      <input id="col-edit-${item.idx}" type="text" value="${escapeHTML(item.name)}" />
+      <button class="btn-secondary" style="padding:6px 10px;font-size:12px" onclick="renameSheetColumn(${item.idx})">💾 Guardar</button>
+      <button class="btn-delete" title="Eliminar columna" onclick="deleteSheetColumn(${item.idx}, true)">🗑</button>
+    </div>
+  `).join('');
+}
+
+async function addColumnFromMenu() {
+  const input = document.getElementById('new-col-name');
+  const name = (input?.value || '').trim();
+  if (!name) { showToast('Escribe un nombre para la columna', 'error'); return; }
+
+  try {
+    showLoading(true);
+    if (!getAllCategories().some(c => normCol(c) === normCol(name))) {
+      customCategories.push(name);
+      localStorage.setItem('custom_categories', JSON.stringify(customCategories));
+    }
+    await ensureColumnInSheet(name);
+    if (input) input.value = '';
+    renderColumnsModal();
+    renderApp();
+    showToast(`Columna "${name}" agregada ✅`);
+  } catch (e) {
+    console.error(e);
+    showToast(e?.result?.error?.message || 'Error al agregar columna', 'error');
+  } finally {
+    showLoading(false);
+  }
+}
+
+async function renameSheetColumn(colIdx) {
+  const input = document.getElementById(`col-edit-${colIdx}`);
+  const newName = (input?.value || '').trim();
+  if (!newName) { showToast('El nombre no puede estar vacío', 'error'); return; }
+
+  const headers = [...(state.sheetHeaders || SHEET_COLUMNS)];
+  const oldName = String(headers[colIdx] || '').trim();
+  if (oldName === newName) { showToast('Sin cambios'); return; }
+
+  try {
+    showLoading(true);
+    headers[colIdx] = newName;
+    const sheetEscaped = CONFIG.SHEET_NAME.replace(/'/g, "''");
+    const headerRange = `'${sheetEscaped}'!A1`;
+    await sheetsFetch(`/values/${encodeURIComponent(headerRange)}?valueInputOption=USER_ENTERED`, {
+      method: 'PUT',
+      body: JSON.stringify({ values: [headers] }),
+    });
+
+    state.sheetHeaders = headers;
+    state.colMap = buildColMap(headers);
+
+    // Actualizar referencias locales (customCategories, filas actuales, últimos montos)
+    const oldNorm = normCol(oldName);
+    customCategories = customCategories.map(c => normCol(c) === oldNorm ? newName : c);
+    if (!FIXED_CATEGORIES.some(c => normCol(c) === oldNorm) &&
+        !VARIABLE_CATEGORIES.some(c => normCol(c) === oldNorm) &&
+        !customCategories.some(c => normCol(c) === normCol(newName))) {
+      customCategories.push(newName);
+    }
+    localStorage.setItem('custom_categories', JSON.stringify(customCategories));
+
+    state.rows.forEach(r => {
+      if (normCol(r.categoria) === oldNorm) r.categoria = newName;
+    });
+    if (lastAmounts[oldName] != null) {
+      lastAmounts[newName] = lastAmounts[oldName];
+      delete lastAmounts[oldName];
+      localStorage.setItem('last_amounts', JSON.stringify(lastAmounts));
+    }
+
+    renderColumnsModal();
+    renderApp();
+    showToast(`Renombrado a "${newName}" ✅`);
+  } catch (e) {
+    console.error(e);
+    showToast(e?.result?.error?.message || 'Error al renombrar columna', 'error');
+  } finally {
+    showLoading(false);
+  }
+}
+
+async function deleteSheetColumn(colIdx, fromColsModal = false) {
   const headers = state.sheetHeaders || SHEET_COLUMNS;
   const colName = headers[colIdx] || `Columna ${colIdx + 1}`;
   if (!confirm(`¿Eliminar la columna "${colName}" de tu Google Sheet? Esta acción borra toda esa columna.`)) return;
@@ -1417,6 +1538,7 @@ async function deleteSheetColumn(colIdx) {
     delete lastAmounts[colName];
 
     await fetchAllSheetRows(true);
+    if (fromColsModal) renderColumnsModal();
     renderSheetModalTable();
     renderApp();
     showToast(`Columna "${colName}" eliminada ✅`);
