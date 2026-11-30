@@ -2,7 +2,7 @@
   "name": "Mis Gastos Quincenales",
   "short_name": "MisGastos",
   "description": "Control de pagos y gastos quincenales con Google Sheets",
-  "start_url": "/",
+  "start_url": "./",
   "display": "standalone",
   "background_color": "#0f172a",
   "theme_color": "#6366f1",
@@ -28,7 +28,7 @@
       "name": "Agregar gasto",
       "short_name": "Agregar",
       "description": "Agregar nuevo gasto rápido",
-      "url": "/?action=add",
+      "url": "./?action=add",
       "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }]
     }
   ]
