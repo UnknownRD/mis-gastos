@@ -657,8 +657,14 @@ function removeRow(i) {
 
 function updateRowField(i, field, value) {
   if (field === 'categoria') {
+    const oldCat = state.rows[i].categoria;
+    const oldLast = lastAmounts[oldCat];
+    const curVal = parseFloat(state.rows[i].monto);
     state.rows[i].categoria = value;
-    if (!state.rows[i].monto) state.rows[i].monto = lastAmounts[value] || '';
+    // Si estaba vacío o tenía el último monto de la categoría anterior, actualizar al de la nueva
+    if (!state.rows[i].monto || curVal === 0 || (oldLast != null && curVal === oldLast)) {
+      state.rows[i].monto = lastAmounts[value] != null ? lastAmounts[value] : '';
+    }
   } else {
     state.rows[i][field] = value;
   }
@@ -686,11 +692,29 @@ function setStatus(i, status) {
 }
 
 function applyAllLasts() {
+  if (state.rows.length === 0) {
+    // Si la quincena está vacía, cargar los 7 pagos fijos con su último monto
+    FIXED_CATEGORIES.forEach(cat => {
+      state.rows.push({
+        categoria: cat,
+        monto: lastAmounts[cat] != null ? lastAmounts[cat] : '',
+        estado: '',
+      });
+    });
+    renderApp();
+    showToast('Pagos fijos cargados con su último monto ↩');
+    return;
+  }
+
+  let updated = 0;
   state.rows.forEach((r, i) => {
-    if (!r.monto && lastAmounts[r.categoria]) state.rows[i].monto = lastAmounts[r.categoria];
+    if (lastAmounts[r.categoria] != null) {
+      state.rows[i].monto = lastAmounts[r.categoria];
+      updated++;
+    }
   });
   renderApp();
-  showToast('Últimos montos aplicados ↩');
+  showToast(updated > 0 ? `Últimos montos aplicados (${updated}) ↩` : 'No hay últimos montos para estas categorías');
 }
 
 function calcTotal() {
