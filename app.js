@@ -76,7 +76,8 @@ let state = {
   tokenClient: null,
   gapiReady: false,
   gisReady: false,
-  sheetRows: null,   // caché en memoria de todas las filas del Sheet
+  sheetRows: null,   // caché en memoria de todas las filas del Sheet (sin header)
+  colMap: null,      // mapa dinámico columna -> índice basado en fila 1
   rows: [],
   sueldo: 22595,
   notas: '',
@@ -265,14 +266,96 @@ function sameQuincena(dateA, dateB) {
   return (a[2] <= 15) === (b[2] <= 15);
 }
 
+function normCol(name) {
+  return String(name || '')
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+}
+
+function buildColMap(headerRow) {
+  const map = {};
+  if (Array.isArray(headerRow) && headerRow.some(h => normCol(h) === 'fecha' || normCol(h) === 'mami')) {
+    headerRow.forEach((h, idx) => {
+      const n = normCol(h);
+      if (n) map[n] = idx;
+    });
+  } else {
+    SHEET_COLUMNS.forEach((h, idx) => {
+      map[normCol(h)] = idx;
+    });
+  }
+  return map;
+}
+
+function getColIdx(colName) {
+  const map = state.colMap || buildColMap(null);
+  const n = normCol(colName);
+  if (n in map) return map[n];
+  return SHEET_COLUMNS.indexOf(colName);
+}
+
+function parseNumeric(raw) {
+  if (raw == null || raw === '') return NaN;
+  if (typeof raw === 'number') return raw;
+  const cleaned = String(raw).replace(/[^0-9.-]/g, '');
+  return cleaned ? parseFloat(cleaned) : NaN;
+}
+
 async function fetchAllSheetRows(force = false) {
   if (!force && Array.isArray(state.sheetRows)) return state.sheetRows;
-  const range = `'${CONFIG.SHEET_NAME.replace(/'/g, "''")}'!A2:U`;
-  const res = await gapi.client.sheets.spreadsheets.values.get({
-    spreadsheetId: CONFIG.SHEET_ID,
-    range,
-  });
-  state.sheetRows = res.result.values || [];
+
+  const tryRead = async (sheetName) => {
+    const range = `'${sheetName.replace(/'/g, "''")}'!A1:Z`;
+    return await gapi.client.sheets.spreadsheets.values.get({
+      spreadsheetId: CONFIG.SHEET_ID,
+      range,
+      valueRenderOption: 'UNFORMATTED_VALUE',
+    });
+  };
+
+  let res;
+  try {
+    res = await tryRead(CONFIG.SHEET_NAME);
+  } catch (err) {
+    // Si falla por nombre de pestaña inválido (400), buscar las pestañas reales del documento
+    if (err.status === 400) {
+      const meta = await gapi.client.sheets.spreadsheets.get({
+        spreadsheetId: CONFIG.SHEET_ID,
+        fields: 'sheets.properties.title',
+      });
+      const titles = (meta.result.sheets || []).map(s => s.properties.title);
+      if (titles.length === 0) throw err;
+
+      // Probar cada pestaña hasta encontrar la que tiene 'Fecha' o 'Mami', o usar la última/primera
+      let chosen = titles.find(t => normCol(t) === normCol(CONFIG.SHEET_NAME)) || titles[titles.length - 1];
+      for (const t of titles) {
+        const testRes = await tryRead(t);
+        const firstRow = (testRes.result.values || [])[0] || [];
+        if (firstRow.some(c => normCol(c) === 'fecha' || normCol(c) === 'mami')) {
+          chosen = t;
+          res = testRes;
+          break;
+        }
+      }
+      if (!res) res = await tryRead(chosen);
+      CONFIG.SHEET_NAME = chosen;
+      localStorage.setItem('sheet_name', chosen);
+      showToast(`Conectado a pestaña "${chosen}"`);
+    } else {
+      throw err;
+    }
+  }
+
+  const allValues = res.result.values || [];
+  if (allValues.length > 0 && allValues[0].some(c => normCol(c) === 'fecha' || normCol(c) === 'mami')) {
+    state.colMap = buildColMap(allValues[0]);
+    state.sheetRows = allValues.slice(1);
+  } else {
+    state.colMap = buildColMap(null);
+    state.sheetRows = allValues;
+  }
   return state.sheetRows;
 }
 
@@ -284,10 +367,9 @@ async function loadLastAmountsFromSheet() {
     const rows = await fetchAllSheetRows(true);
     rows.forEach(row => {
       EDITABLE_COLS.forEach(col => {
-        const colIdx = SHEET_COLUMNS.indexOf(col);
+        const colIdx = getColIdx(col);
         if (colIdx < 0) return;
-        const raw = row[colIdx];
-        const num = raw != null ? parseFloat(String(raw).replace(/,/g, '')) : NaN;
+        const num = parseNumeric(row[colIdx]);
         if (!isNaN(num) && num > 0) {
           lastAmounts[col] = num;
         }
@@ -300,6 +382,9 @@ async function loadLastAmountsFromSheet() {
     console.warn('Error leyendo últimos montos:', e);
     if (e.status === 401) {
       state.tokenClient.requestAccessToken({ prompt: '' });
+    } else {
+      const msg = e?.result?.error?.message || 'No se pudo leer el Google Sheet';
+      showToast(msg, 'error');
     }
   }
 }
@@ -320,17 +405,16 @@ async function loadPeriodFromSheet(forceRefresh = false) {
       const rowDate = parseSheetDate(row[0]);
       if (sameQuincena(rowDate, targetDate)) {
         EDITABLE_COLS.forEach(col => {
-          const colIdx = SHEET_COLUMNS.indexOf(col);
-          const raw = colIdx >= 0 ? row[colIdx] : null;
-          const val = raw != null ? parseFloat(String(raw).replace(/,/g, '')) : NaN;
+          const colIdx = getColIdx(col);
+          const val = colIdx >= 0 ? parseNumeric(row[colIdx]) : NaN;
           if (!isNaN(val) && val > 0) {
             state.rows.push({ categoria: col, monto: val, estado: 'listo', sheetRow: ri + 2 });
           }
         });
-        const notaIdx = SHEET_COLUMNS.indexOf('Notas');
+        const notaIdx = getColIdx('Notas');
         if (notaIdx >= 0 && row[notaIdx]) state.notas = row[notaIdx];
-        const sueldoIdx = SHEET_COLUMNS.indexOf('Sueldo Quincenal');
-        const sueldoVal = sueldoIdx >= 0 && row[sueldoIdx] ? parseFloat(String(row[sueldoIdx]).replace(/,/g, '')) : NaN;
+        const sueldoIdx = getColIdx('Sueldo Quincenal');
+        const sueldoVal = sueldoIdx >= 0 ? parseNumeric(row[sueldoIdx]) : NaN;
         if (!isNaN(sueldoVal) && sueldoVal > 0) state.sueldo = sueldoVal;
       }
     });
@@ -360,24 +444,30 @@ async function saveToSheet() {
   showLoading(true);
 
   try {
-    const rowData = new Array(SHEET_COLUMNS.length).fill('');
+    const colCount = Math.max(SHEET_COLUMNS.length, Object.keys(state.colMap || {}).length);
+    const rowData = new Array(colCount).fill('');
     rowData[0] = state.period.date;
 
     state.rows.forEach(r => {
-      const colIdx = SHEET_COLUMNS.indexOf(r.categoria);
+      const colIdx = getColIdx(r.categoria);
       if (colIdx >= 0) rowData[colIdx] = r.monto || '';
     });
 
     const total = calcTotal();
-    rowData[SHEET_COLUMNS.indexOf('Total Gastos')] = total;
-    rowData[SHEET_COLUMNS.indexOf('Sueldo Quincenal')] = state.sueldo;
-    rowData[SHEET_COLUMNS.indexOf('Restante')] = state.sueldo - total;
-    rowData[SHEET_COLUMNS.indexOf('Notas')] = state.notas;
+    const totalIdx = getColIdx('Total Gastos');
+    const sueldoIdx = getColIdx('Sueldo Quincenal');
+    const restIdx = getColIdx('Restante');
+    const notasIdx = getColIdx('Notas');
+    if (totalIdx >= 0) rowData[totalIdx] = total;
+    if (sueldoIdx >= 0) rowData[sueldoIdx] = state.sueldo;
+    if (restIdx >= 0) rowData[restIdx] = state.sueldo - total;
+    if (notasIdx >= 0) rowData[notasIdx] = state.notas;
 
     const sheetEscaped = CONFIG.SHEET_NAME.replace(/'/g, "''");
     const readRes = await gapi.client.sheets.spreadsheets.values.get({
       spreadsheetId: CONFIG.SHEET_ID,
       range: `'${sheetEscaped}'!A:A`,
+      valueRenderOption: 'UNFORMATTED_VALUE',
     });
     const colA = (readRes.result.values || []).map(r => r[0] || '');
     let targetRow = -1;
@@ -618,9 +708,8 @@ function renderApp() {
       const items = [];
       let rowSum = 0;
       EDITABLE_COLS.forEach(col => {
-        const idx = SHEET_COLUMNS.indexOf(col);
-        const raw = idx >= 0 ? row[idx] : null;
-        const val = raw != null ? parseFloat(String(raw).replace(/,/g, '')) : NaN;
+        const idx = getColIdx(col);
+        const val = idx >= 0 ? parseNumeric(row[idx]) : NaN;
         if (!isNaN(val) && val > 0) {
           items.push({ cat: col, val });
           if (col !== 'Dólares') rowSum += val;
