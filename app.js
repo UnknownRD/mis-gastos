@@ -581,6 +581,10 @@ window.onload = () => {
     return;
   }
 
+  // Respaldo por si gapi o gis ya habían terminado de cargar
+  if (typeof gapi !== 'undefined' && !state.gapiReady) gapiLoaded();
+  if (typeof google !== 'undefined' && google.accounts?.oauth2 && !state.gisReady) gisLoaded();
+
   // Si en 7 segundos las APIs de Google no cargan, mostrar aviso
   setTimeout(() => {
     if (!state.gisReady) {
