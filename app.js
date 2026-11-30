@@ -76,6 +76,7 @@ let state = {
   tokenClient: null,
   gapiReady: false,
   gisReady: false,
+  sheetRows: null,   // caché en memoria de todas las filas del Sheet
   rows: [],
   sueldo: 22595,
   notas: '',
@@ -236,7 +237,34 @@ function parseSheetDate(raw) {
     const d = new Date(utcDays * 86400 * 1000);
     return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`;
   }
-  return String(raw).substring(0, 10);
+  const s = String(raw).trim();
+  // Soporta YYYY-MM-DD
+  if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.substring(0, 10);
+  // Soporta DD/MM/YYYY
+  const m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+  if (m) return `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
+  return s.substring(0, 10);
+}
+
+// Compara si dos fechas (YYYY-MM-DD) pertenecen a la misma quincena (ej: 2026-11-13 y 2026-11-15)
+function sameQuincena(dateA, dateB) {
+  if (!dateA || !dateB) return false;
+  const a = dateA.split('-').map(Number);
+  const b = dateB.split('-').map(Number);
+  if (a.length < 3 || b.length < 3 || a.some(isNaN) || b.some(isNaN)) return false;
+  if (a[0] !== b[0] || a[1] !== b[1]) return false;
+  return (a[2] <= 15) === (b[2] <= 15);
+}
+
+async function fetchAllSheetRows(force = false) {
+  if (!force && Array.isArray(state.sheetRows)) return state.sheetRows;
+  const range = `'${CONFIG.SHEET_NAME.replace(/'/g, "''")}'!A2:U`;
+  const res = await gapi.client.sheets.spreadsheets.values.get({
+    spreadsheetId: CONFIG.SHEET_ID,
+    range,
+  });
+  state.sheetRows = res.result.values || [];
+  return state.sheetRows;
 }
 
 // ══════════════════════════════════════════════
@@ -244,12 +272,7 @@ function parseSheetDate(raw) {
 // ══════════════════════════════════════════════
 async function loadLastAmountsFromSheet() {
   try {
-    const range = `${CONFIG.SHEET_NAME}!A2:U`;
-    const res = await gapi.client.sheets.spreadsheets.values.get({
-      spreadsheetId: CONFIG.SHEET_ID,
-      range,
-    });
-    const rows = res.result.values || [];
+    const rows = await fetchAllSheetRows(true);
     rows.forEach(row => {
       EDITABLE_COLS.forEach(col => {
         const colIdx = SHEET_COLUMNS.indexOf(col);
@@ -265,22 +288,20 @@ async function loadLastAmountsFromSheet() {
   } catch (e) {
     const cached = localStorage.getItem('last_amounts');
     if (cached) lastAmounts = JSON.parse(cached);
-    console.warn('Usando caché offline para últimos montos');
+    console.warn('Error leyendo últimos montos:', e);
+    if (e.status === 401) {
+      state.tokenClient.requestAccessToken({ prompt: '' });
+    }
   }
 }
 
 // ══════════════════════════════════════════════
 // GOOGLE SHEETS — LEER PERIODO ACTUAL
 // ══════════════════════════════════════════════
-async function loadPeriodFromSheet() {
+async function loadPeriodFromSheet(forceRefresh = false) {
   try {
-    showLoading(true);
-    const range = `${CONFIG.SHEET_NAME}!A2:U`;
-    const res = await gapi.client.sheets.spreadsheets.values.get({
-      spreadsheetId: CONFIG.SHEET_ID,
-      range,
-    });
-    const rows = res.result.values || [];
+    if (forceRefresh) showLoading(true);
+    const rows = await fetchAllSheetRows(forceRefresh);
     const targetDate = state.period.date;
 
     state.rows = [];
@@ -288,7 +309,7 @@ async function loadPeriodFromSheet() {
 
     rows.forEach((row, ri) => {
       const rowDate = parseSheetDate(row[0]);
-      if (rowDate === targetDate) {
+      if (sameQuincena(rowDate, targetDate)) {
         EDITABLE_COLS.forEach(col => {
           const colIdx = SHEET_COLUMNS.indexOf(col);
           const raw = colIdx >= 0 ? row[colIdx] : null;
@@ -305,8 +326,14 @@ async function loadPeriodFromSheet() {
       }
     });
   } catch (e) {
-    console.error(e);
-    showToast('Error al leer la hoja', 'error');
+    console.error('Error en loadPeriodFromSheet:', e);
+    if (e.status === 401) {
+      showToast('Sesión expirada — reconectando…', 'error');
+      state.tokenClient.requestAccessToken({ prompt: '' });
+    } else {
+      const msg = e?.result?.error?.message || 'Error al leer la hoja';
+      showToast(msg, 'error');
+    }
   } finally {
     showLoading(false);
   }
@@ -338,21 +365,22 @@ async function saveToSheet() {
     rowData[SHEET_COLUMNS.indexOf('Restante')] = state.sueldo - total;
     rowData[SHEET_COLUMNS.indexOf('Notas')] = state.notas;
 
+    const sheetEscaped = CONFIG.SHEET_NAME.replace(/'/g, "''");
     const readRes = await gapi.client.sheets.spreadsheets.values.get({
       spreadsheetId: CONFIG.SHEET_ID,
-      range: `${CONFIG.SHEET_NAME}!A:A`,
+      range: `'${sheetEscaped}'!A:A`,
     });
     const colA = (readRes.result.values || []).map(r => r[0] || '');
     let targetRow = -1;
     colA.forEach((val, i) => {
       if (i === 0) return;
-      if (parseSheetDate(val) === state.period.date) targetRow = i + 1;
+      if (sameQuincena(parseSheetDate(val), state.period.date)) targetRow = i + 1;
     });
 
     if (targetRow > 0) {
       await gapi.client.sheets.spreadsheets.values.update({
         spreadsheetId: CONFIG.SHEET_ID,
-        range: `${CONFIG.SHEET_NAME}!A${targetRow}`,
+        range: `'${sheetEscaped}'!A${targetRow}`,
         valueInputOption: 'USER_ENTERED',
         resource: { values: [rowData] },
       });
@@ -360,7 +388,7 @@ async function saveToSheet() {
     } else {
       await gapi.client.sheets.spreadsheets.values.append({
         spreadsheetId: CONFIG.SHEET_ID,
-        range: `${CONFIG.SHEET_NAME}!A:A`,
+        range: `'${sheetEscaped}'!A:A`,
         valueInputOption: 'USER_ENTERED',
         insertDataOption: 'INSERT_ROWS',
         resource: { values: [rowData] },
@@ -660,10 +688,17 @@ function showApp() {
   document.getElementById('auth-screen').classList.add('hidden');
   document.getElementById('setup-screen').classList.add('hidden');
   document.getElementById('app-screen').classList.remove('hidden');
+  const sheetBtn = document.getElementById('btn-open-sheet');
+  if (sheetBtn && CONFIG.SHEET_ID) {
+    sheetBtn.href = `https://docs.google.com/spreadsheets/d/${CONFIG.SHEET_ID}/edit`;
+  }
   if (state.user) {
     document.getElementById('user-info').classList.remove('hidden');
     const avatar = document.getElementById('user-avatar');
-    if (avatar && state.user.picture) avatar.src = state.user.picture;
+    if (avatar && state.user.picture) {
+      avatar.src = state.user.picture;
+      avatar.style.display = 'block';
+    }
     const nameEl = document.getElementById('user-name');
     if (nameEl) nameEl.textContent = state.user.given_name || state.user.name || '';
   }
@@ -671,7 +706,10 @@ function showApp() {
 
 function saveConfig() {
   const cid = document.getElementById('input-client-id').value.trim();
-  const sid = document.getElementById('input-sheet-id').value.trim();
+  let sid = document.getElementById('input-sheet-id').value.trim();
+  // Si el usuario pegó la URL completa de Google Sheets, extraer solo el ID
+  const urlMatch = sid.match(/\/d\/([a-zA-Z0-9-_]+)/);
+  if (urlMatch) sid = urlMatch[1];
   const sname = document.getElementById('input-sheet-name').value.trim();
   if (!cid || !sid) { showToast('Completa Client ID y Sheet ID', 'error'); return; }
   localStorage.setItem('gcp_client_id', cid);
