@@ -27,6 +27,7 @@
     <h1>Pagos <span>Recurrentes</span></h1>
   </div>
   <div id="user-info" class="hidden">
+    <button id="btn-sync-all" type="button" onclick="syncAll()" class="btn-top-sync" title="Sincronizar todo con Google Sheets">🔄 Sincronizar</button>
     <button id="btn-cols-menu" type="button" onclick="openColumnsModal()" class="btn-top-cols" title="Agregar, renombrar o eliminar columnas">⚙️ Columnas</button>
     <button id="btn-open-sheet" type="button" onclick="openSheetModal()" class="btn-top-sheet" title="Ver hoja de cálculo aquí">📊 Sheet</button>
     <img id="user-avatar" src="" alt="" onerror="this.style.display='none'" />
@@ -107,7 +108,7 @@
     <button onclick="showSetup()" style="background:none;border:none;color:var(--muted);font-size:12px;cursor:pointer;text-decoration:underline">
       ⚙ Configurar Sheet / Client ID
     </button>
-    <div style="font-size:10px;color:var(--muted);opacity:0.6">v23</div>
+    <div style="font-size:10px;color:var(--muted);opacity:0.6">v24</div>
   </div>
 </div>
 

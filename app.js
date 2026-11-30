@@ -1384,6 +1384,31 @@ function renderSheetModalTable() {
 // ══════════════════════════════════════════════
 // MENÚ GESTIONAR COLUMNAS (AGREGAR / RENOMBRAR / ELIMINAR)
 // ══════════════════════════════════════════════
+async function syncAll() {
+  if (!getAccessToken()) { signIn(); return; }
+  try {
+    showLoading(true);
+    state.sheetRows = null;
+    await loadLastAmountsFromSheet();
+    await loadPeriodFromSheet();
+    renderApp();
+    if (!document.getElementById('sheet-modal')?.classList.contains('hidden')) {
+      renderSheetModalTable();
+    }
+    if (!document.getElementById('cols-modal')?.classList.contains('hidden')) {
+      renderColumnsModal();
+    }
+    if (!state.sheetError) {
+      showToast('Todo sincronizado con Google Sheets ✅');
+    }
+  } catch (e) {
+    console.error(e);
+    showToast('Error al sincronizar', 'error');
+  } finally {
+    showLoading(false);
+  }
+}
+
 async function openColumnsModal() {
   const modal = document.getElementById('cols-modal');
   if (!modal) return;

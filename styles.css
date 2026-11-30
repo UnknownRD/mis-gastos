@@ -72,6 +72,12 @@ body {
   border-radius: 99px; padding: 4px 10px; transition: all 0.15s; white-space: nowrap; cursor: pointer;
 }
 .btn-top-cols:hover { background: var(--primary); color: #fff; }
+.btn-top-sync {
+  font-size: 11px; font-weight: 600; color: var(--text);
+  background: var(--surface-2); border: 1px solid var(--border-strong);
+  border-radius: 99px; padding: 4px 10px; transition: all 0.15s; white-space: nowrap; cursor: pointer;
+}
+.btn-top-sync:hover { border-color: var(--primary); background: var(--primary-soft); color: #fff; }
 .col-mgr-row {
   display: flex; align-items: center; gap: 8px; padding: 8px 0;
   border-bottom: 1px solid var(--border);
