@@ -707,14 +707,36 @@ async function saveToSheet() {
       if (rowMatch) targetRow = parseInt(rowMatch[1], 10);
     }
 
-    // 2. Aplicar color verde (listo) o amarillo (pendiente) en las celdas de la hoja
-    if (targetRow > 0 && state.sheetGid != null && Object.keys(cellStatuses).length > 0) {
-      const requests = Object.entries(cellStatuses).map(([cIdxStr, status]) => {
+    // 2. Copiar formato de la fila anterior si es nueva, y aplicar color verde (listo) o amarillo (pendiente)
+    if (targetRow > 0 && state.sheetGid != null) {
+      const requests = [];
+      if (targetRow > 2) {
+        requests.push({
+          copyPaste: {
+            source: {
+              sheetId: state.sheetGid,
+              startRowIndex: targetRow - 2,
+              endRowIndex: targetRow - 1,
+              startColumnIndex: 0,
+              endColumnIndex: colCount,
+            },
+            destination: {
+              sheetId: state.sheetGid,
+              startRowIndex: targetRow - 1,
+              endRowIndex: targetRow,
+              startColumnIndex: 0,
+              endColumnIndex: colCount,
+            },
+            pasteType: 'PASTE_FORMAT',
+          },
+        });
+      }
+      Object.entries(cellStatuses).forEach(([cIdxStr, status]) => {
         const cIdx = parseInt(cIdxStr, 10);
         const bg = status === 'listo'
           ? { red: 0.82, green: 0.96, blue: 0.87 }
           : { red: 1.0, green: 0.94, blue: 0.76 };
-        return {
+        requests.push({
           repeatCell: {
             range: {
               sheetId: state.sheetGid,
@@ -726,12 +748,14 @@ async function saveToSheet() {
             cell: { userEnteredFormat: { backgroundColor: bg } },
             fields: 'userEnteredFormat.backgroundColor',
           },
-        };
+        });
       });
-      await sheetsFetch(':batchUpdate', {
-        method: 'POST',
-        body: JSON.stringify({ requests }),
-      });
+      if (requests.length > 0) {
+        await sheetsFetch(':batchUpdate', {
+          method: 'POST',
+          body: JSON.stringify({ requests }),
+        });
+      }
     }
 
     showToast('✅ Guardado con colores en Sheet');
@@ -773,10 +797,33 @@ async function ensureColumnInSheet(colName) {
 
   const sheetEscaped = CONFIG.SHEET_NAME.replace(/'/g, "''");
   const headers = [...(state.sheetHeaders || SHEET_COLUMNS)];
-  const newIdx = headers.length;
-  headers.push(colName);
+
+  // Insertar antes de "Total Gastos" para mantener Total/Sueldo/Restante/Notas al final
+  const totalIdx = headers.findIndex(h => normCol(h) === 'total gastos');
+  const insertIdx = totalIdx >= 0 ? totalIdx : headers.length;
+
+  if (totalIdx >= 0 && state.sheetGid != null) {
+    await sheetsFetch(':batchUpdate', {
+      method: 'POST',
+      body: JSON.stringify({
+        requests: [{
+          insertDimension: {
+            range: {
+              sheetId: state.sheetGid,
+              dimension: 'COLUMNS',
+              startIndex: insertIdx,
+              endIndex: insertIdx + 1,
+            },
+            inheritFromBefore: true,
+          },
+        }],
+      }),
+    });
+  }
+
+  headers.splice(insertIdx, 0, colName);
   state.sheetHeaders = headers;
-  state.colMap[n] = newIdx;
+  state.colMap = buildColMap(headers);
 
   const headerRange = `'${sheetEscaped}'!A1`;
   await sheetsFetch(`/values/${encodeURIComponent(headerRange)}?valueInputOption=USER_ENTERED`, {
@@ -1049,7 +1096,7 @@ function renderApp() {
       }
     });
   }
-  const recentHistory = historyEntries.slice(-10).reverse();
+  const recentHistory = historyEntries.slice(-10);
   const historyRowsHTML = recentHistory.map(h => {
     const isActive = sameQuincena(h.date, state.period.date);
     const chips = h.items.map(it =>
@@ -1284,7 +1331,8 @@ function renderSheetModalTable() {
   const q = (document.getElementById('sheet-search')?.value || '').trim().toLowerCase();
 
   // Mostrar de más reciente a más antigua para revisar fácil
-  const indexed = rows.map((r, i) => ({ row: r, rIdx: i })).reverse();
+  // Mantener el mismo orden cronológico que tiene la hoja de cálculo
+  const indexed = rows.map((r, i) => ({ row: r, rIdx: i }));
   const filtered = q
     ? indexed.filter(({ row }) => {
         const dStr = parseSheetDate(row[0]);
