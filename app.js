@@ -85,6 +85,8 @@ let state = {
   gapiReady: false,
   gisReady: false,
   sheetRows: null,   // caché en memoria de todas las filas del Sheet (sin header)
+  sheetHeaders: null,
+  sheetError: null,  // último error de sincronización para mostrarlo claro en pantalla
   colMap: null,      // mapa dinámico columna -> índice basado en fila 1
   rows: [],
   sueldo: DEFAULT_SUELDO,
@@ -316,8 +318,10 @@ async function onSignedIn() {
     showApp();
     renderApp();
 
-    const nombre = state.user?.given_name || state.user?.name || state.user?.email || 'bienvenido';
-    showToast(`¡Hola, ${nombre}! ✅`);
+    if (!state.sheetError) {
+      const nombre = state.user?.given_name || state.user?.name || state.user?.email || 'bienvenido';
+      showToast(`¡Hola, ${nombre}! ✅`);
+    }
   } catch (e) {
     console.error(e);
     showToast('Error al conectar con Google Sheets', 'error');
@@ -456,6 +460,7 @@ async function fetchAllSheetRows(force = false) {
     }
   }
 
+  state.sheetError = null;
   const allValues = res.result.values || [];
   if (allValues.length > 0 && allValues[0].some(c => normCol(c) === 'fecha' || normCol(c) === 'mami')) {
     state.sheetHeaders = allValues[0];
@@ -493,8 +498,9 @@ async function loadLastAmountsFromSheet() {
     if (e.status === 401) {
       reauth();
     } else {
-      const msg = e?.result?.error?.message || 'No se pudo leer el Google Sheet';
-      showToast(msg, 'error');
+      const msg = e?.result?.error?.message || e.message || 'No se pudo leer el Google Sheet';
+      state.sheetError = `(${e.status || 'Error'}) ${msg}`;
+      showToast(state.sheetError, 'error');
     }
   }
 }
@@ -846,6 +852,12 @@ function renderApp() {
   }).join('');
 
   app.innerHTML = `
+    ${state.sheetError ? `
+      <div style="background:var(--danger-soft);border:1px solid rgba(239,68,68,0.4);color:#fca5a5;border-radius:12px;padding:10px 12px;margin-bottom:12px;font-size:12px;display:flex;align-items:center;justify-content:space-between;gap:8px">
+        <span>⚠️ <strong>Error de sincronización:</strong> ${escapeHTML(state.sheetError)}</span>
+        <button class="btn-secondary" style="padding:4px 10px;font-size:11px" onclick="onSignedIn()">🔄 Reintentar</button>
+      </div>
+    ` : ''}
     <!-- Selector de quincena -->
     <div id="period-bar">
       <button class="btn-period" onclick="shiftPeriod(-1)" title="Quincena anterior">◀</button>
