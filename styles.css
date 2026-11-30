@@ -27,6 +27,11 @@
 
 * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
 
+html, body {
+  max-width: 100%;
+  overflow-x: hidden;
+}
+
 body {
   font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
   font-size: 14px;
@@ -144,7 +149,7 @@ body {
 .setup-card input:focus { border-color: var(--primary); }
 
 /* ── Main App Container ── */
-#app-screen { padding: 14px 14px 110px; max-width: 680px; margin: 0 auto; }
+#app-screen { padding: 14px 14px 110px; max-width: 680px; width: 100%; margin: 0 auto; overflow-x: hidden; }
 
 /* ── Period Selector ── */
 #period-bar {
@@ -265,6 +270,10 @@ body {
 @keyframes slideIn { from { opacity:0; transform:translateY(6px); } to { opacity:1; transform:translateY(0); } }
 
 .row-main { display: grid; grid-template-columns: 1.1fr 1fr auto; gap: 8px; align-items: start; }
+.row-main > * { min-width: 0; }
+.fixed-card, .quick-btn { min-width: 0; }
+.history-card { max-width: 100%; }
+.history-scroll { width: 100%; max-width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }
 
 .expense-row select,
 .expense-row input[type="number"] {
