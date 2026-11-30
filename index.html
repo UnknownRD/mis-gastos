@@ -113,9 +113,9 @@
 ═══════════════════════════════════════ -->
 <div id="app-screen" class="hidden"></div>
 
-<!-- Google APIs — cargadas al final del body -->
-<script src="https://apis.google.com/js/api.js" onload="gapiLoaded()"></script>
-<script src="https://accounts.google.com/gsi/client" onload="gisLoaded()"></script>
+<!-- Cargar app.js PRIMERO para que gapiLoaded() y gisLoaded() ya existan -->
 <script src="app.js"></script>
+<script src="https://apis.google.com/js/api.js" async defer onload="gapiLoaded()"></script>
+<script src="https://accounts.google.com/gsi/client" async defer onload="gisLoaded()"></script>
 </body>
 </html>
