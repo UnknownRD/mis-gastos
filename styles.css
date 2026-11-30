@@ -131,7 +131,7 @@ body {
   border-radius: var(--radius); padding: 8px 10px; margin-bottom: 14px;
 }
 .period-center { display: flex; align-items: center; gap: 8px; }
-#period-label { font-size: 14px; font-weight: 600; text-transform: capitalize; letter-spacing: -0.01em; }
+#period-label { font-size: 14px; font-weight: 600; letter-spacing: -0.01em; }
 .btn-period {
   background: var(--surface-2); border: 1px solid var(--border); color: var(--text);
   border-radius: 9px; width: 34px; height: 34px;

@@ -90,12 +90,11 @@ let state = {
 // ══════════════════════════════════════════════
 function formatPeriod(y, mZeroBased, day) {
   const localDate = new Date(y, mZeroBased, day);
-  const monthName = localDate.toLocaleString('es-DO', { month: 'long' });
+  const rawMonth = localDate.toLocaleString('es-DO', { month: 'long' });
+  const monthName = rawMonth.charAt(0).toUpperCase() + rawMonth.slice(1);
   const lastDay = new Date(y, mZeroBased + 1, 0).getDate();
-  const label = day <= 15
-    ? `${monthName} 1–15, ${y}`
-    : `${monthName} 16–${lastDay}, ${y}`;
   const targetDay = day <= 15 ? 15 : lastDay;
+  const label = `${targetDay} de ${monthName}, ${y}`;
   return {
     label,
     date: `${y}-${String(mZeroBased + 1).padStart(2, '0')}-${String(targetDay).padStart(2, '0')}`
