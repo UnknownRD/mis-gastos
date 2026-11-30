@@ -101,14 +101,26 @@ function shiftPeriod(dir) {
 // ══════════════════════════════════════════════
 function gapiLoaded() {
   gapi.load('client', async () => {
-    await gapi.client.init({ discoveryDocs: CONFIG.DISCOVERY_DOCS });
-    state.gapiReady = true;
-    checkReady();
+    try {
+      await gapi.client.init({ discoveryDocs: CONFIG.DISCOVERY_DOCS });
+      state.gapiReady = true;
+      checkReady();
+    } catch(e) {
+      console.error('Error iniciando GAPI:', e);
+      showToast('Error cargando Google API', 'error');
+    }
   });
 }
 
 function gisLoaded() {
+  // Mostrar el botón de login ahora que la API cargó
+  const apiLoading = document.getElementById('api-loading');
+  const btnSignin = document.getElementById('btn-signin');
+  if (apiLoading) apiLoading.style.display = 'none';
+  if (btnSignin) btnSignin.style.display = 'flex';
+
   if (!CONFIG.CLIENT_ID) { showSetup(); return; }
+
   state.tokenClient = google.accounts.oauth2.initTokenClient({
     client_id: CONFIG.CLIENT_ID,
     scope: CONFIG.SCOPES,
@@ -127,9 +139,8 @@ function checkReady() {
     if (savedToken) {
       gapi.client.setToken(JSON.parse(savedToken));
       onSignedIn();
-    } else {
-      showAuth();
     }
+    // Si no hay token guardado, el usuario ya ve la pantalla de auth (visible por defecto)
   }
 }
 
@@ -548,8 +559,11 @@ function showLoading(show) {
 // ══════════════════════════════════════════════
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('/sw.js').then(reg => {
+    // Ruta relativa para funcionar en subdirectorios (ej: /mis-gastos/)
+    navigator.serviceWorker.register('./sw.js').then(reg => {
       console.log('SW registered:', reg.scope);
+    }).catch(err => {
+      console.warn('SW no registrado:', err);
     });
   });
 }
@@ -562,7 +576,10 @@ window.onload = () => {
   CONFIG.SHEET_ID = localStorage.getItem('sheet_id') || '';
   CONFIG.SHEET_NAME = localStorage.getItem('sheet_name') || 'Hoja 2';
 
+  // Si no hay configuración, mostrar pantalla de setup
   if (!CONFIG.CLIENT_ID || !CONFIG.SHEET_ID) {
     showSetup();
   }
+  // Si hay configuración, auth-screen ya es visible por defecto en el HTML
+  // El botón de login se muestra cuando gisLoaded() se dispara
 };
