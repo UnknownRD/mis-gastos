@@ -765,7 +765,27 @@ function addRow(cat, defaultStatus = 'pendiente') {
   }, 80);
 }
 
-function addCustomCategory(targetRowIdx = null) {
+async function ensureColumnInSheet(colName) {
+  if (!getAccessToken()) return;
+  if (!state.colMap) await fetchAllSheetRows(true);
+  const n = normCol(colName);
+  if (!n || (n in state.colMap)) return;
+
+  const sheetEscaped = CONFIG.SHEET_NAME.replace(/'/g, "''");
+  const headers = [...(state.sheetHeaders || SHEET_COLUMNS)];
+  const newIdx = headers.length;
+  headers.push(colName);
+  state.sheetHeaders = headers;
+  state.colMap[n] = newIdx;
+
+  const headerRange = `'${sheetEscaped}'!A1`;
+  await sheetsFetch(`/values/${encodeURIComponent(headerRange)}?valueInputOption=USER_ENTERED`, {
+    method: 'PUT',
+    body: JSON.stringify({ values: [headers] }),
+  });
+}
+
+async function addCustomCategory(targetRowIdx = null) {
   const raw = prompt('Nombre del nuevo campo / persona (se creará una columna en tu Sheet):');
   if (!raw || !raw.trim()) {
     if (targetRowIdx !== null) renderApp();
@@ -783,7 +803,14 @@ function addCustomCategory(targetRowIdx = null) {
   } else {
     addRow(name, 'pendiente');
   }
-  showToast(`Campo "${name}" agregado ✨`);
+
+  try {
+    await ensureColumnInSheet(name);
+    showToast(`Columna "${name}" creada en Google Sheet ✅`);
+  } catch (e) {
+    console.warn('No se pudo crear columna aún:', e);
+    showToast(`Campo "${name}" agregado (se creará al guardar)`);
+  }
 }
 
 function payFixed(cat) {
@@ -1270,7 +1297,11 @@ function renderSheetModalTable() {
     return;
   }
 
-  const ths = `<th class="sticky-col">Fecha</th>` + headers.slice(1).map(h => `<th>${escapeHTML(h || '')}</th>`).join('');
+  const ths = `<th class="sticky-col">Fecha</th>` + headers.slice(1).map((h, idx) => {
+    const cIdx = idx + 1;
+    const label = escapeHTML(h || `Col ${cIdx + 1}`);
+    return `<th><div style="display:flex;align-items:center;justify-content:space-between;gap:6px"><span>${label}</span><button onclick="event.stopPropagation();deleteSheetColumn(${cIdx})" title="Eliminar columna" style="background:none;border:none;color:var(--danger);cursor:pointer;font-size:13px;line-height:1;padding:0 2px">×</button></div></th>`;
+  }).join('');
 
   const trs = filtered.map(({ row, rIdx }) => {
     const dStr = parseSheetDate(row[0]);
@@ -1302,6 +1333,51 @@ function renderSheetModalTable() {
       <tbody>${trs}</tbody>
     </table>
   `;
+}
+
+async function deleteSheetColumn(colIdx) {
+  const headers = state.sheetHeaders || SHEET_COLUMNS;
+  const colName = headers[colIdx] || `Columna ${colIdx + 1}`;
+  if (!confirm(`¿Eliminar la columna "${colName}" de tu Google Sheet? Esta acción borra toda esa columna.`)) return;
+
+  try {
+    showLoading(true);
+    if (state.sheetGid == null) await fetchAllSheetRows(true);
+    if (state.sheetGid == null) throw new Error('No se encontró el ID de la pestaña');
+
+    await sheetsFetch(':batchUpdate', {
+      method: 'POST',
+      body: JSON.stringify({
+        requests: [{
+          deleteDimension: {
+            range: {
+              sheetId: state.sheetGid,
+              dimension: 'COLUMNS',
+              startIndex: colIdx,
+              endIndex: colIdx + 1,
+            },
+          },
+        }],
+      }),
+    });
+
+    // Limpiar de categorías personalizadas, filas actuales y últimos montos
+    const n = normCol(colName);
+    customCategories = customCategories.filter(c => normCol(c) !== n);
+    localStorage.setItem('custom_categories', JSON.stringify(customCategories));
+    state.rows = state.rows.filter(r => normCol(r.categoria) !== n);
+    delete lastAmounts[colName];
+
+    await fetchAllSheetRows(true);
+    renderSheetModalTable();
+    renderApp();
+    showToast(`Columna "${colName}" eliminada ✅`);
+  } catch (e) {
+    console.error(e);
+    showToast(e?.result?.error?.message || 'Error al eliminar columna', 'error');
+  } finally {
+    showLoading(false);
+  }
 }
 
 function saveConfig() {
