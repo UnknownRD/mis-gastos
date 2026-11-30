@@ -225,6 +225,12 @@ async function onSignedIn() {
     const resp = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
       headers: { Authorization: `Bearer ${gapi.client.getToken().access_token}` }
     });
+    if (!resp.ok) {
+      sessionStorage.removeItem('gapi_token');
+      gapi.client.setToken(null);
+      showAuth();
+      return;
+    }
     state.user = await resp.json();
 
     await loadLastAmountsFromSheet();
@@ -460,7 +466,10 @@ async function saveToSheet() {
 
     state.rows.forEach(r => {
       const colIdx = getColIdx(r.categoria);
-      if (colIdx >= 0) rowData[colIdx] = r.monto || '';
+      const val = parseFloat(r.monto);
+      if (colIdx >= 0 && !isNaN(val) && val > 0) {
+        rowData[colIdx] = (parseFloat(rowData[colIdx]) || 0) + val;
+      }
     });
 
     const total = calcTotal();
@@ -591,7 +600,10 @@ function applyAllLasts() {
 }
 
 function calcTotal() {
-  return state.rows.reduce((s, r) => s + (parseFloat(r.monto) || 0), 0);
+  return state.rows.reduce((s, r) => {
+    if (r.categoria === 'Dólares') return s;
+    return s + (parseFloat(r.monto) || 0);
+  }, 0);
 }
 
 function updateSummaryUI() {
@@ -972,19 +984,19 @@ function renderSheetModalTable() {
     return;
   }
 
-  const ths = `<th class="sticky-col">Fecha</th>` + headers.slice(1).map(h => `<th>${h || ''}</th>`).join('');
+  const ths = `<th class="sticky-col">Fecha</th>` + headers.slice(1).map(h => `<th>${escapeHTML(h || '')}</th>`).join('');
 
   const trs = filtered.map(({ row }) => {
     const dStr = parseSheetDate(row[0]);
     const hasDate = /^\d{4}-\d{2}-\d{2}$/.test(dStr);
     const isActive = hasDate && sameQuincena(dStr, state.period.date);
 
-    const firstCell = `<td class="sticky-col">${hasDate ? dStr : (row[0] ?? '')}</td>`;
+    const firstCell = `<td class="sticky-col">${escapeHTML(hasDate ? dStr : (row[0] ?? ''))}</td>`;
     const otherCells = headers.slice(1).map((_, idx) => {
       const val = row[idx + 1];
       if (val == null || val === '') return '<td style="color:var(--muted)">—</td>';
       if (typeof val === 'number') return `<td class="text-right">${fmt(val)}</td>`;
-      return `<td>${String(val)}</td>`;
+      return `<td>${escapeHTML(String(val))}</td>`;
     }).join('');
 
     const onclick = hasDate ? `onclick="jumpToDate('${dStr}');closeSheetModal()"` : '';
@@ -1019,6 +1031,14 @@ function saveConfig() {
 // ══════════════════════════════════════════════
 // HELPERS
 // ══════════════════════════════════════════════
+function escapeHTML(str) {
+  return String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
 function fmt(n) {
   if (n == null || n === '' || isNaN(n)) return '—';
   return Number(n).toLocaleString('es-DO', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
