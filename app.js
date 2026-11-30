@@ -351,9 +351,11 @@ async function fetchAllSheetRows(force = false) {
 
   const allValues = res.result.values || [];
   if (allValues.length > 0 && allValues[0].some(c => normCol(c) === 'fecha' || normCol(c) === 'mami')) {
+    state.sheetHeaders = allValues[0];
     state.colMap = buildColMap(allValues[0]);
     state.sheetRows = allValues.slice(1);
   } else {
+    state.sheetHeaders = SHEET_COLUMNS;
     state.colMap = buildColMap(null);
     state.sheetRows = allValues;
   }
@@ -897,10 +899,6 @@ function showApp() {
   document.getElementById('auth-screen').classList.add('hidden');
   document.getElementById('setup-screen').classList.add('hidden');
   document.getElementById('app-screen').classList.remove('hidden');
-  const sheetBtn = document.getElementById('btn-open-sheet');
-  if (sheetBtn && CONFIG.SHEET_ID) {
-    sheetBtn.href = `https://docs.google.com/spreadsheets/d/${CONFIG.SHEET_ID}/edit`;
-  }
   if (state.user) {
     document.getElementById('user-info').classList.remove('hidden');
     const avatar = document.getElementById('user-avatar');
@@ -911,6 +909,88 @@ function showApp() {
     const nameEl = document.getElementById('user-name');
     if (nameEl) nameEl.textContent = state.user.given_name || state.user.name || '';
   }
+}
+
+// ══════════════════════════════════════════════
+// VISOR EN PÁGINA DE LA HOJA DE CÁLCULO
+// ══════════════════════════════════════════════
+async function openSheetModal() {
+  const modal = document.getElementById('sheet-modal');
+  if (!modal) return;
+  modal.classList.remove('hidden');
+  const badge = document.getElementById('sheet-tab-badge');
+  if (badge) badge.textContent = CONFIG.SHEET_NAME;
+  if (!Array.isArray(state.sheetRows)) {
+    await refreshSheetModal();
+  } else {
+    renderSheetModalTable();
+  }
+}
+
+function closeSheetModal() {
+  document.getElementById('sheet-modal')?.classList.add('hidden');
+}
+
+async function refreshSheetModal() {
+  try {
+    showLoading(true);
+    await fetchAllSheetRows(true);
+    renderSheetModalTable();
+    showToast('Hoja actualizada ✅');
+  } catch (e) {
+    showToast(e?.result?.error?.message || 'Error al actualizar la hoja', 'error');
+  } finally {
+    showLoading(false);
+  }
+}
+
+function renderSheetModalTable() {
+  const body = document.getElementById('sheet-modal-body');
+  if (!body) return;
+
+  const headers = state.sheetHeaders || SHEET_COLUMNS;
+  const rows = state.sheetRows || [];
+  const q = (document.getElementById('sheet-search')?.value || '').trim().toLowerCase();
+
+  // Mostrar de más reciente a más antigua para revisar fácil
+  const indexed = rows.map((r, i) => ({ row: r, rowNum: i + 2 })).reverse();
+  const filtered = q
+    ? indexed.filter(({ row }) => {
+        const dStr = parseSheetDate(row[0]);
+        return dStr.includes(q) || row.some(c => String(c ?? '').toLowerCase().includes(q));
+      })
+    : indexed;
+
+  if (filtered.length === 0) {
+    body.innerHTML = '<div style="text-align:center;color:var(--muted);padding:32px;font-size:13px">No hay filas que coincidan con el filtro.</div>';
+    return;
+  }
+
+  const ths = `<th class="sticky-col">Fecha</th>` + headers.slice(1).map(h => `<th>${h || ''}</th>`).join('');
+
+  const trs = filtered.map(({ row }) => {
+    const dStr = parseSheetDate(row[0]);
+    const hasDate = /^\d{4}-\d{2}-\d{2}$/.test(dStr);
+    const isActive = hasDate && sameQuincena(dStr, state.period.date);
+
+    const firstCell = `<td class="sticky-col">${hasDate ? dStr : (row[0] ?? '')}</td>`;
+    const otherCells = headers.slice(1).map((_, idx) => {
+      const val = row[idx + 1];
+      if (val == null || val === '') return '<td style="color:var(--muted)">—</td>';
+      if (typeof val === 'number') return `<td class="text-right">${fmt(val)}</td>`;
+      return `<td>${String(val)}</td>`;
+    }).join('');
+
+    const onclick = hasDate ? `onclick="jumpToDate('${dStr}');closeSheetModal()"` : '';
+    return `<tr class="${hasDate ? 'clickable' : ''} ${isActive ? 'active-period' : ''}" ${onclick}>${firstCell}${otherCells}</tr>`;
+  }).join('');
+
+  body.innerHTML = `
+    <table class="sheet-grid-table">
+      <thead><tr>${ths}</tr></thead>
+      <tbody>${trs}</tbody>
+    </table>
+  `;
 }
 
 function saveConfig() {

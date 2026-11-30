@@ -27,7 +27,7 @@
     <h1>Pagos <span>Recurrentes</span></h1>
   </div>
   <div id="user-info" class="hidden">
-    <a id="btn-open-sheet" href="#" target="_blank" rel="noopener" class="btn-top-sheet" title="Abrir Google Sheet">📊 Sheet</a>
+    <button id="btn-open-sheet" type="button" onclick="openSheetModal()" class="btn-top-sheet" title="Ver hoja de cálculo aquí">📊 Sheet</button>
     <img id="user-avatar" src="" alt="" onerror="this.style.display='none'" />
     <span id="user-name" style="font-size:12px;color:var(--muted);font-weight:500"></span>
     <button id="btn-signout" onclick="signOut()">Salir</button>
@@ -113,6 +113,28 @@
      PANTALLA 3: App principal
 ═══════════════════════════════════════ -->
 <div id="app-screen" class="hidden"></div>
+
+<!-- ══════════════════════════════════════
+     MODAL: Visor de Hoja de Cálculo
+═══════════════════════════════════════ -->
+<div id="sheet-modal" class="sheet-modal hidden" onclick="if(event.target===this) closeSheetModal()">
+  <div class="sheet-modal-box">
+    <div class="sheet-modal-head">
+      <div>
+        <h3>📊 Hoja de cálculo <span id="sheet-tab-badge" class="badge-count" style="margin-left:6px"></span></h3>
+        <p style="font-size:11px;color:var(--muted)">Toca cualquier fila con fecha para editar esa quincena</p>
+      </div>
+      <div style="display:flex;align-items:center;gap:6px">
+        <button class="btn-secondary" style="padding:6px 10px;font-size:12px" onclick="refreshSheetModal()">🔄</button>
+        <button class="btn-secondary" style="padding:6px 10px;font-size:12px" onclick="closeSheetModal()">✕ Cerrar</button>
+      </div>
+    </div>
+    <div class="sheet-modal-toolbar">
+      <input id="sheet-search" type="text" placeholder="🔍 Filtrar por fecha, nota o monto…" oninput="renderSheetModalTable()" />
+    </div>
+    <div id="sheet-modal-body" class="sheet-modal-body"></div>
+  </div>
+</div>
 
 <!-- Cargar app.js PRIMERO para que gapiLoaded() y gisLoaded() ya existan -->
 <script src="app.js"></script>

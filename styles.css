@@ -344,6 +344,56 @@ body {
 .diff-down { color: var(--success); font-size: 11px; font-weight: 600; }
 .diff-eq { color: var(--muted); font-size: 11px; }
 
+/* ── In-Page Spreadsheet Modal ── */
+.sheet-modal {
+  position: fixed; inset: 0; z-index: 150;
+  background: rgba(5, 8, 15, 0.8); backdrop-filter: blur(6px);
+  display: flex; align-items: center; justify-content: center;
+  padding: 12px;
+}
+.sheet-modal-box {
+  background: var(--surface); border: 1px solid var(--border-strong);
+  border-radius: 16px; width: 100%; max-width: 1000px; max-height: 90dvh;
+  display: flex; flex-direction: column; overflow: hidden;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.6);
+}
+.sheet-modal-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 14px 16px; border-bottom: 1px solid var(--border);
+  background: var(--surface-2);
+}
+.sheet-modal-head h3 { font-size: 15px; font-weight: 700; display: flex; align-items: center; }
+.sheet-modal-toolbar { padding: 10px 16px; border-bottom: 1px solid var(--border); }
+.sheet-modal-toolbar input {
+  width: 100%; background: var(--surface-2); border: 1px solid var(--border);
+  border-radius: 9px; padding: 8px 12px; color: var(--text); font-size: 13px; outline: none;
+}
+.sheet-modal-toolbar input:focus { border-color: var(--primary); }
+.sheet-modal-body { flex: 1; overflow: auto; }
+.sheet-grid-table {
+  width: 100%; border-collapse: collapse; font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.sheet-grid-table th {
+  position: sticky; top: 0; z-index: 2;
+  background: var(--surface-2); color: var(--muted);
+  font-size: 11px; font-weight: 700; text-align: left;
+  padding: 8px 10px; border-bottom: 1px solid var(--border-strong);
+  border-right: 1px solid var(--border); white-space: nowrap;
+}
+.sheet-grid-table td {
+  padding: 7px 10px; border-bottom: 1px solid var(--border);
+  border-right: 1px solid var(--border); white-space: nowrap; color: var(--text);
+}
+.sheet-grid-table td.sticky-col,
+.sheet-grid-table th.sticky-col {
+  position: sticky; left: 0; z-index: 3; background: var(--surface-2); font-weight: 600;
+}
+.sheet-grid-table th.sticky-col { z-index: 4; }
+.sheet-grid-table tbody tr.clickable { cursor: pointer; }
+.sheet-grid-table tbody tr.clickable:hover td { background: var(--primary-soft); }
+.sheet-grid-table tbody tr.active-period td { background: rgba(99, 102, 241, 0.16); }
+
 /* ── Sticky Bottom Action Bar ── */
 #bottom-bar {
   position: fixed; bottom: 0; left: 0; right: 0; z-index: 40;
