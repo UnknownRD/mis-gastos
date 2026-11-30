@@ -262,20 +262,13 @@ function startRedirectSignIn() {
 function reauth() {
   localStorage.removeItem('gapi_token');
   sessionStorage.removeItem('gapi_token');
-  if (isMobileOrStandalone() || !state.tokenClient) {
-    startRedirectSignIn();
-  } else {
-    state.tokenClient.requestAccessToken({ prompt: 'select_account' });
-  }
+  startRedirectSignIn();
 }
 
 function signIn() {
   if (!CONFIG.CLIENT_ID || !CONFIG.SHEET_ID) { showSetup(); return; }
-  if (isMobileOrStandalone() || !state.tokenClient) {
-    startRedirectSignIn();
-    return;
-  }
-  state.tokenClient.requestAccessToken({ prompt: '' });
+  // Usar siempre redirección en la misma ventana (cero popups bloqueados en Brave o Android)
+  startRedirectSignIn();
 }
 
 function signOut() {
