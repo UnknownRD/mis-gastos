@@ -3,10 +3,16 @@
    Google Sheets API + OAuth2 (sin backend)
    ===================================================== */
 
+const DEFAULT_CONFIG = {
+  CLIENT_ID: '714632235200-3skrmr14gku2bb7i18sc4ii4gtg847h4.apps.googleusercontent.com',
+  SHEET_ID: '1KjtGgBPkZLvTqou4dchj0VLxOUr14XQy7U4a_FjCBYY',
+  SHEET_NAME: 'Hoja 2',
+};
+
 const CONFIG = {
-  CLIENT_ID: localStorage.getItem('gcp_client_id') || '',
-  SHEET_ID: localStorage.getItem('sheet_id') || '',
-  SHEET_NAME: localStorage.getItem('sheet_name') || 'Hoja 2',
+  CLIENT_ID: localStorage.getItem('gcp_client_id') || DEFAULT_CONFIG.CLIENT_ID,
+  SHEET_ID: localStorage.getItem('sheet_id') || DEFAULT_CONFIG.SHEET_ID,
+  SHEET_NAME: localStorage.getItem('sheet_name') || DEFAULT_CONFIG.SHEET_NAME,
   SCOPES: 'https://www.googleapis.com/auth/spreadsheets https://www.googleapis.com/auth/drive.file',
   DISCOVERY_DOCS: ['https://sheets.googleapis.com/$discovery/rest?version=v4'],
 };
@@ -1048,9 +1054,9 @@ if ('serviceWorker' in navigator) {
 // INIT
 // ══════════════════════════════════════════════
 window.onload = () => {
-  CONFIG.CLIENT_ID = localStorage.getItem('gcp_client_id') || '';
-  CONFIG.SHEET_ID = localStorage.getItem('sheet_id') || '';
-  CONFIG.SHEET_NAME = localStorage.getItem('sheet_name') || 'Hoja 2';
+  CONFIG.CLIENT_ID = localStorage.getItem('gcp_client_id') || DEFAULT_CONFIG.CLIENT_ID;
+  CONFIG.SHEET_ID = localStorage.getItem('sheet_id') || DEFAULT_CONFIG.SHEET_ID;
+  CONFIG.SHEET_NAME = localStorage.getItem('sheet_name') || DEFAULT_CONFIG.SHEET_NAME;
 
   if (!CONFIG.CLIENT_ID || !CONFIG.SHEET_ID) {
     showSetup();
