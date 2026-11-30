@@ -4,24 +4,16 @@
    ===================================================== */
 
 // ══════════════════════════════════════════════
-// CONFIGURACIÓN — rellena esto con tus credenciales
+// CONFIGURACIÓN
 // ══════════════════════════════════════════════
 const CONFIG = {
-  // De Google Cloud Console → Credenciales → OAuth 2.0
   CLIENT_ID: localStorage.getItem('gcp_client_id') || '',
-
-  // ID del Google Sheet — está en la URL:
-  // https://docs.google.com/spreadsheets/d/[SHEET_ID]/edit
   SHEET_ID: localStorage.getItem('sheet_id') || '',
-
-  // Nombre de la hoja donde están los datos (Hoja 2 en tu caso)
   SHEET_NAME: localStorage.getItem('sheet_name') || 'Hoja 2',
-
   SCOPES: 'https://www.googleapis.com/auth/spreadsheets https://www.googleapis.com/auth/drive.file',
   DISCOVERY_DOCS: ['https://sheets.googleapis.com/$discovery/rest?version=v4'],
 };
 
-// Columnas en tu Google Sheet (misma estructura que tu Excel)
 const SHEET_COLUMNS = [
   'Fecha', 'Mami', 'Tarjeta', 'Cuotas', 'Préstamo', 'Casa',
   'Dólares', 'Conversion a pesos', 'Conversion de dolares a pesos',
@@ -30,14 +22,12 @@ const SHEET_COLUMNS = [
   'Total Gastos', 'Sueldo Quincenal', 'Restante', 'Notas'
 ];
 
-// Categorías que el usuario edita directamente (sin fórmulas)
 const EDITABLE_COLS = [
   'Mami', 'Tarjeta', 'Cuotas', 'Préstamo', 'Casa',
   'Dólares', 'Internet', 'Transporte', 'SUPERMERCADO',
   'Ahorros', 'Crediclick', 'Cuotas 2', 'Tarjeta de credito'
 ];
 
-// Últimos montos (caché local — se actualiza al leer el Sheet)
 let lastAmounts = {
   "Mami":               1500,
   "Tarjeta":            850,
@@ -62,7 +52,7 @@ let state = {
   tokenClient: null,
   gapiReady: false,
   gisReady: false,
-  rows: [],         // filas de la quincena actual
+  rows: [],
   sueldo: 22595,
   notas: '',
   period: getCurrentPeriod(),
@@ -78,10 +68,16 @@ function getCurrentPeriod() {
   const y = now.getFullYear();
   const m = now.getMonth();
   if (day <= 15) {
-    return { label: `${now.toLocaleString('es-DO',{month:'long'})} 1–15, ${y}`, date: `${y}-${String(m+1).padStart(2,'0')}-15` };
+    return {
+      label: `${now.toLocaleString('es-DO',{month:'long'})} 1–15, ${y}`,
+      date: `${y}-${String(m+1).padStart(2,'0')}-15`
+    };
   } else {
     const lastDay = new Date(y, m+1, 0).getDate();
-    return { label: `${now.toLocaleString('es-DO',{month:'long'})} 16–${lastDay}, ${y}`, date: `${y}-${String(m+1).padStart(2,'0')}-${lastDay}` };
+    return {
+      label: `${now.toLocaleString('es-DO',{month:'long'})} 16–${lastDay}, ${y}`,
+      date: `${y}-${String(m+1).padStart(2,'0')}-${lastDay}`
+    };
   }
 }
 
@@ -105,9 +101,7 @@ function shiftPeriod(dir) {
 // ══════════════════════════════════════════════
 function gapiLoaded() {
   gapi.load('client', async () => {
-    await gapi.client.init({
-      discoveryDocs: CONFIG.DISCOVERY_DOCS,
-    });
+    await gapi.client.init({ discoveryDocs: CONFIG.DISCOVERY_DOCS });
     state.gapiReady = true;
     checkReady();
   });
@@ -129,7 +123,6 @@ function gisLoaded() {
 
 function checkReady() {
   if (state.gapiReady && state.gisReady) {
-    // Intentar restaurar sesión con token guardado
     const savedToken = sessionStorage.getItem('gapi_token');
     if (savedToken) {
       gapi.client.setToken(JSON.parse(savedToken));
@@ -154,20 +147,28 @@ function signOut() {
   showAuth();
 }
 
+// ✅ CORREGIDO: showApp() + manejo seguro del nombre
 async function onSignedIn() {
   try {
     showLoading(true);
-    // Guardar token en sesión
     sessionStorage.setItem('gapi_token', JSON.stringify(gapi.client.getToken()));
+
     // Obtener info del usuario
     const resp = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
       headers: { Authorization: `Bearer ${gapi.client.getToken().access_token}` }
     });
-    state.user = await resp.json();
+    const userInfo = await resp.json();
+    state.user = userInfo;
+
     await loadLastAmountsFromSheet();
     await loadPeriodFromSheet();
+
+    // ✅ Primero mostrar la pantalla, luego renderizar
+    showApp();
     renderApp();
-    showToast(`¡Hola, ${state.user.given_name}! ✅`);
+
+    const nombre = state.user.given_name || state.user.name || state.user.email || 'bienvenido';
+    showToast(`¡Hola, ${nombre}! ✅`);
   } catch (e) {
     console.error(e);
     showToast('Error al conectar con Google Sheets', 'error');
@@ -178,7 +179,7 @@ async function onSignedIn() {
 }
 
 // ══════════════════════════════════════════════
-// GOOGLE SHEETS — LEER
+// GOOGLE SHEETS — LEER ÚLTIMOS MONTOS
 // ══════════════════════════════════════════════
 async function loadLastAmountsFromSheet() {
   try {
@@ -188,7 +189,6 @@ async function loadLastAmountsFromSheet() {
       range,
     });
     const rows = res.result.values || [];
-    // Recorrer filas y encontrar el último valor no vacío por columna
     rows.forEach(row => {
       EDITABLE_COLS.forEach(col => {
         const colIdx = SHEET_COLUMNS.indexOf(col);
@@ -199,16 +199,17 @@ async function loadLastAmountsFromSheet() {
         }
       });
     });
-    // Guardar en localStorage como caché offline
     localStorage.setItem('last_amounts', JSON.stringify(lastAmounts));
   } catch (e) {
-    // Usar caché offline si falla
     const cached = localStorage.getItem('last_amounts');
     if (cached) lastAmounts = JSON.parse(cached);
     console.warn('Usando caché offline para últimos montos');
   }
 }
 
+// ══════════════════════════════════════════════
+// GOOGLE SHEETS — LEER PERIODO ACTUAL
+// ══════════════════════════════════════════════
 async function loadPeriodFromSheet() {
   try {
     showLoading(true);
@@ -218,17 +219,13 @@ async function loadPeriodFromSheet() {
       range,
     });
     const rows = res.result.values || [];
-
-    // Buscar fila que coincida con la fecha del periodo actual
-    const targetDate = state.period.date; // "2026-11-30"
+    const targetDate = state.period.date;
     state.rows = [];
 
     rows.forEach((row, ri) => {
       if (!row[0]) return;
-      // Google Sheets devuelve fechas como serial o como string
       let rowDate = '';
       if (!isNaN(row[0])) {
-        // Número serial de Excel → fecha
         const d = excelSerialToDate(parseFloat(row[0]));
         rowDate = `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
       } else {
@@ -236,7 +233,6 @@ async function loadPeriodFromSheet() {
       }
 
       if (rowDate === targetDate) {
-        // Cargar gastos de esta quincena
         EDITABLE_COLS.forEach(col => {
           const colIdx = SHEET_COLUMNS.indexOf(col);
           const val = colIdx >= 0 ? parseFloat(row[colIdx]) : null;
@@ -244,16 +240,14 @@ async function loadPeriodFromSheet() {
             state.rows.push({ categoria: col, monto: val, estado: 'listo', sheetRow: ri + 2 });
           }
         });
-        // Notas
         const notaIdx = SHEET_COLUMNS.indexOf('Notas');
         if (notaIdx >= 0 && row[notaIdx]) state.notas = row[notaIdx];
-        // Sueldo
         const sueldoIdx = SHEET_COLUMNS.indexOf('Sueldo Quincenal');
         if (sueldoIdx >= 0 && row[sueldoIdx]) state.sueldo = parseFloat(row[sueldoIdx]);
       }
     });
 
-    renderApp();
+    // ✅ No llamar renderApp() aquí — lo hace onSignedIn() después
   } catch (e) {
     console.error(e);
     showToast('Error al leer la hoja', 'error');
@@ -268,7 +262,7 @@ function excelSerialToDate(serial) {
 }
 
 // ══════════════════════════════════════════════
-// GOOGLE SHEETS — ESCRIBIR
+// GOOGLE SHEETS — GUARDAR
 // ══════════════════════════════════════════════
 async function saveToSheet() {
   if (state.saving) return;
@@ -279,26 +273,20 @@ async function saveToSheet() {
   showLoading(true);
 
   try {
-    // Construir la fila de datos
     const rowData = new Array(SHEET_COLUMNS.length).fill('');
-
-    // Fecha
     rowData[0] = state.period.date;
 
-    // Gastos por categoría
     state.rows.forEach(r => {
       const colIdx = SHEET_COLUMNS.indexOf(r.categoria);
       if (colIdx >= 0) rowData[colIdx] = r.monto || '';
     });
 
-    // Totales
     const total = state.rows.reduce((s, r) => s + (parseFloat(r.monto) || 0), 0);
     rowData[SHEET_COLUMNS.indexOf('Total Gastos')] = total;
     rowData[SHEET_COLUMNS.indexOf('Sueldo Quincenal')] = state.sueldo;
     rowData[SHEET_COLUMNS.indexOf('Restante')] = state.sueldo - total;
     rowData[SHEET_COLUMNS.indexOf('Notas')] = state.notas;
 
-    // Buscar si ya existe una fila para esta fecha
     const readRes = await gapi.client.sheets.spreadsheets.values.get({
       spreadsheetId: CONFIG.SHEET_ID,
       range: `${CONFIG.SHEET_NAME}!A:A`,
@@ -306,9 +294,8 @@ async function saveToSheet() {
     const colA = (readRes.result.values || []).map(r => r[0] || '');
     let targetRow = -1;
     colA.forEach((val, i) => {
-      if (i === 0) return; // header
+      if (i === 0) return;
       if (val === state.period.date) targetRow = i + 1;
-      // También chequear serial
       if (!isNaN(val)) {
         const d = excelSerialToDate(parseFloat(val));
         const ds = `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
@@ -317,7 +304,6 @@ async function saveToSheet() {
     });
 
     if (targetRow > 0) {
-      // Actualizar fila existente
       await gapi.client.sheets.spreadsheets.values.update({
         spreadsheetId: CONFIG.SHEET_ID,
         range: `${CONFIG.SHEET_NAME}!A${targetRow}`,
@@ -326,7 +312,6 @@ async function saveToSheet() {
       });
       showToast('✅ Guardado — fila actualizada');
     } else {
-      // Agregar nueva fila
       await gapi.client.sheets.spreadsheets.values.append({
         spreadsheetId: CONFIG.SHEET_ID,
         range: `${CONFIG.SHEET_NAME}!A:A`,
@@ -337,13 +322,11 @@ async function saveToSheet() {
       showToast('✅ Guardado — nueva quincena creada');
     }
 
-    // Actualizar últimos montos
     await loadLastAmountsFromSheet();
 
   } catch (e) {
     console.error(e);
     if (e.status === 401) {
-      // Token expirado — volver a pedir
       state.tokenClient.requestAccessToken({ prompt: '' });
     } else {
       showToast('Error al guardar. Verifica permisos.', 'error');
@@ -363,7 +346,6 @@ function addRow(cat) {
   const monto = lastAmounts[categoria] || '';
   state.rows.push({ categoria, monto, estado: '' });
   renderApp();
-  // Scroll al final
   setTimeout(() => {
     document.getElementById('rows-list')?.lastElementChild?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   }, 100);
@@ -407,15 +389,11 @@ function applyAllLasts() {
 // ══════════════════════════════════════════════
 function renderApp() {
   const app = document.getElementById('app-screen');
-  if (!app) return;
+  if (!app || app.classList.contains('hidden')) return;
 
   const total = state.rows.reduce((s, r) => s + (parseFloat(r.monto) || 0), 0);
   const rest = state.sueldo - total;
   const pct = Math.min(100, (total / state.sueldo) * 100);
-
-  const catOptions = EDITABLE_COLS.map(c =>
-    `<option value="${c}">${c}</option>`
-  ).join('');
 
   const rowsHTML = state.rows.map((r, i) => {
     const last = lastAmounts[r.categoria];
@@ -446,14 +424,12 @@ function renderApp() {
     </button>`).join('');
 
   app.innerHTML = `
-    <!-- Period bar -->
     <div id="period-bar">
       <button class="btn-period" onclick="shiftPeriod(-1)">◀</button>
       <span id="period-label">${state.period.label}</span>
       <button class="btn-period" onclick="shiftPeriod(1)">▶</button>
     </div>
 
-    <!-- Summary -->
     <div id="summary-card">
       <div class="summary-row">
         <span class="summary-label">Sueldo quincenal</span>
@@ -469,17 +445,21 @@ function renderApp() {
         <span class="summary-label">Restante</span>
         <span class="summary-val ${rest >= 0 ? 'val-green' : 'val-red'}">RD$ ${fmt(rest)}</span>
       </div>
-      <div class="progress-bar"><div class="progress-fill ${rest < 0 ? 'over' : ''}" style="width:${pct}%"></div></div>
-      <div class="progress-labels"><span>RD$ 0</span><span>${Math.round(pct)}% usado</span><span>RD$ ${fmt(state.sueldo)}</span></div>
+      <div class="progress-bar">
+        <div class="progress-fill ${rest < 0 ? 'over' : ''}" style="width:${pct}%"></div>
+      </div>
+      <div class="progress-labels">
+        <span>RD$ 0</span>
+        <span>${Math.round(pct)}% usado</span>
+        <span>RD$ ${fmt(state.sueldo)}</span>
+      </div>
     </div>
 
-    <!-- Rows -->
     <div class="section-title">Gastos de esta quincena</div>
     <div id="rows-list">
       ${rowsHTML || '<div style="text-align:center;color:var(--muted);padding:24px 0;font-size:13px;">Sin gastos aún — agrega desde los accesos rápidos ↓</div>'}
     </div>
 
-    <!-- Actions -->
     <div id="actions">
       <button class="btn-primary" onclick="addRow()">+ Agregar gasto</button>
       <button class="btn-secondary" onclick="applyAllLasts()">↩ Autocompletar</button>
@@ -488,13 +468,11 @@ function renderApp() {
       </button>
     </div>
 
-    <!-- Quick add -->
     <div id="quick-add">
       <h3>⚡ Accesos rápidos — clic para agregar con el último monto</h3>
       <div id="quick-grid">${quickHTML}</div>
     </div>
 
-    <!-- Notes -->
     <div class="section-title" style="margin-top:4px">Notas</div>
     <textarea id="notes-area" rows="2" placeholder="Ej: Tarjeta incluye 15 USD…"
       oninput="state.notas=this.value">${state.notas}</textarea>
@@ -525,8 +503,8 @@ function showApp() {
     document.getElementById('user-info').classList.remove('hidden');
     const avatar = document.getElementById('user-avatar');
     if (avatar && state.user.picture) avatar.src = state.user.picture;
-    const name = document.getElementById('user-name');
-    if (name) name.textContent = state.user.given_name;
+    const nameEl = document.getElementById('user-name');
+    if (nameEl) nameEl.textContent = state.user.given_name || state.user.name || '';
   }
 }
 
@@ -580,7 +558,6 @@ if ('serviceWorker' in navigator) {
 // INIT
 // ══════════════════════════════════════════════
 window.onload = () => {
-  // Verificar si tiene config guardada
   CONFIG.CLIENT_ID = localStorage.getItem('gcp_client_id') || '';
   CONFIG.SHEET_ID = localStorage.getItem('sheet_id') || '';
   CONFIG.SHEET_NAME = localStorage.getItem('sheet_name') || 'Hoja 2';
