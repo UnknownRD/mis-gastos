@@ -36,10 +36,10 @@ body {
   font-size: 14px;
   background: var(--bg);
   background-image: var(--bg-glow);
-  background-attachment: fixed;
   color: var(--text);
   min-height: 100dvh;
   line-height: 1.45;
+  touch-action: pan-y;
 }
 
 /* ── Top Bar ── */
@@ -147,7 +147,7 @@ body {
 .setup-card input:focus { border-color: var(--primary); }
 
 /* ── Main App Container ── */
-#app-screen { padding: 14px 14px 110px; max-width: 680px; width: 100%; margin: 0 auto; overflow-x: clip; }
+#app-screen { padding: 14px 14px 110px; max-width: 680px; width: 100%; margin: 0 auto; touch-action: pan-y; }
 
 /* ── Period Selector ── */
 #period-bar {
