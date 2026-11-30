@@ -223,8 +223,14 @@ function saveTokenData(tokenObj) {
 
 // Captura el token si regresamos de OAuth redirect en el mismo navegador (Android PWA)
 function captureHashToken() {
-  if (!window.location.hash || !window.location.hash.includes('access_token=')) return;
+  if (!window.location.hash) return;
   const params = new URLSearchParams(window.location.hash.substring(1));
+  const err = params.get('error');
+  if (err) {
+    setTimeout(() => showToast(`Error Google: ${err}`, 'error'), 300);
+    history.replaceState(null, '', window.location.pathname + window.location.search);
+    return;
+  }
   const accessToken = params.get('access_token');
   if (accessToken) {
     saveTokenData({
