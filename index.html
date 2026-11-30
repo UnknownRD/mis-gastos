@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#6366f1" />
+  <meta name="description" content="Control de pagos y gastos quincenales" />
+
+  <!-- PWA -->
+  <link rel="manifest" href="manifest.json" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="MisGastos" />
+  <link rel="apple-touch-icon" href="icons/icon-192.png" />
+
+  <title>Mis Gastos Quincenales</title>
+  <link rel="stylesheet" href="styles.css" />
+
+  <!-- Google APIs — cargadas de forma diferida para no bloquear -->
+  <script src="https://apis.google.com/js/api.js" onload="gapiLoaded()" defer></script>
+  <script src="https://accounts.google.com/gsi/client" onload="gisLoaded()" defer></script>
+</head>
+<body>
+
+<!-- ── Top Bar ── -->
+<div id="topbar">
+  <h1>💸 <span>Mis</span>Gastos</h1>
+  <div id="user-info" class="hidden">
+    <img id="user-avatar" src="" alt="Avatar" />
+    <span id="user-name" style="font-size:12px;color:var(--muted)"></span>
+    <button id="btn-signout" onclick="signOut()">Salir</button>
+  </div>
+</div>
+
+<!-- ── Loading overlay ── -->
+<div id="loading">
+  <div class="spinner"></div>
+  <span style="font-size:13px;color:var(--muted)">Conectando con Google Sheets…</span>
+</div>
+
+<!-- ── Toast ── -->
+<div id="toast"></div>
+
+<!-- ══════════════════════════════════════
+     PANTALLA 1: Configuración inicial
+═══════════════════════════════════════ -->
+<div id="setup-screen" class="hidden">
+  <div style="padding:16px;max-width:540px;margin:0 auto">
+    <div style="text-align:center;padding:24px 0 16px">
+      <div style="font-size:48px">⚙️</div>
+      <h2 style="font-size:18px;font-weight:700;margin-top:8px">Configuración inicial</h2>
+      <p style="color:var(--muted);font-size:12px;margin-top:4px">Solo necesitas hacer esto una vez</p>
+    </div>
+
+    <!-- Paso 1 -->
+    <div class="setup-card" style="margin-bottom:12px">
+      <h3>Paso 1 — ID de tu Google Sheet</h3>
+      <p>Abre tu Google Sheet en el navegador. Copia el ID que aparece en la URL:<br>
+        <code style="background:var(--card);padding:2px 6px;border-radius:4px;font-size:11px">
+          docs.google.com/spreadsheets/d/<strong style="color:var(--primary)">[ESTE ES EL ID]</strong>/edit
+        </code>
+      </p>
+      <input type="text" id="input-sheet-id" placeholder="1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgVE2upms" />
+    </div>
+
+    <!-- Paso 2 -->
+    <div class="setup-card" style="margin-bottom:12px">
+      <h3>Paso 2 — Nombre de la hoja</h3>
+      <p>Nombre exacto de la pestaña donde están tus datos (por defecto <strong>Hoja 2</strong> según tu Excel).</p>
+      <input type="text" id="input-sheet-name" placeholder="Hoja 2" value="Hoja 2" />
+    </div>
+
+    <!-- Paso 3 -->
+    <div class="setup-card" style="margin-bottom:12px">
+      <h3>Paso 3 — Google Cloud Client ID</h3>
+      <p>
+        Sigue esta guía paso a paso:<br>
+        1. Ve a <a href="https://console.cloud.google.com" target="_blank" style="color:var(--primary)">console.cloud.google.com</a><br>
+        2. Crea un proyecto nuevo (ej. <em>MisGastos</em>)<br>
+        3. Ve a <strong>APIs y servicios → Habilitar APIs</strong> → activa <strong>Google Sheets API</strong><br>
+        4. Ve a <strong>Credenciales → Crear credencial → ID de cliente OAuth 2.0</strong><br>
+        5. Tipo: <strong>Aplicación web</strong><br>
+        6. En "Orígenes JS autorizados" agrega tu URL de GitHub Pages:<br>
+           <code style="background:var(--card);padding:2px 6px;border-radius:4px;font-size:11px">https://[tu-usuario].github.io</code><br>
+        7. Copia el <strong>Client ID</strong> que te genera y pégalo aquí:
+      </p>
+      <input type="text" id="input-client-id" placeholder="123456789-abc...apps.googleusercontent.com" />
+    </div>
+
+    <button class="btn-primary" style="width:100%" onclick="saveConfig()">
+      ✅ Guardar configuración e iniciar
+    </button>
+  </div>
+</div>
+
+<!-- ══════════════════════════════════════
+     PANTALLA 2: Login con Google
+═══════════════════════════════════════ -->
+<div id="auth-screen" class="hidden">
+  <div class="logo">💸</div>
+  <h2>Mis Gastos Quincenales</h2>
+  <p>Conecta con tu cuenta de Google para leer y guardar tus gastos en Google Sheets.</p>
+  <button id="btn-signin" onclick="signIn()">
+    <img src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA0OCA0OCI+PHBhdGggZmlsbD0iI0ZGQzcwMCIgZD0iTTQzLjYxMSwyMC4wODMgTDQzLjU5NSwyMC4wODMgTDI0LDIwLjA4MyBMMjQsMjcuOTE3IEwzNS4yMzUsMjcuOTE3IEMzMy43NiwzMi42NTIgMjkuMjgzLDM2IDI0LDM2IEMxNy4zNzMsMzYgMTIsMzAuNjI3IDEyLDI0IEMxMiwxNy4zNzMgMTcuMzczLDEyIDI0LDEyIEMyNy4wNTksMTIgMjkuODQyLDEzLjE0NCAzMS45NTEsMTUuMDE5IEwzNy40NTYsOS41MTQgQzM0LjA1OSw2LjM3MiAyOS4yMTAsNCwyNCw0IEMxMi45NTQsNCAwLDEzLjIzMiA0LDI0IEM0LDM1LjA3NiAxMi45NTQsNDQgMjQsNDQgQzM1LjA0Niw0NCA0NCwzNS4wNzYgNDQsMjQgQzQ0LDIyLjY0MSA0My44NjIsMjEuMzEzIDQzLjYxMSwyMC4wODMgeiIvPjxwYXRoIGZpbGw9IiNGRjNCMzAiIGQ9Ik02LjMwNiwxNC42OTEgTDEyLjU4NywxOS4wNTkgQzE0LjM2NSwxNC44MTkgMTguNzk3LDEyIDI0LDEyIEMyNy4wNTksMTIgMjkuODQyLDEzLjE0NCAzMS45NTEsMTUuMDE5IEwzNy40NTYsOS41MTQgQzM0LjA1OSw2LjM3MiAyOS4yMTAsNCAyNCw0IEMxNi4zMTgsNCA5LjY1Niw4LjMzNyA2LjMwNiwxNC42OTEgeiIvPjxwYXRoIGZpbGw9IiM0QUJGNDciIGQ9Ik0yNCw0NCBDOS4yMjEsNDQgMCwzNC42MjIgMCwyNCBDMCwxMy4zNzggOS4yMjEsNCAyNCw0IEMzNS43MTYsNCAgNDQsMTIuNjI1IDQ0LDI0IEM0NCwzNS4wNzYgMzUuMDQ2LDQ0IDI0LDQ0eiIgb3BhY2l0eT0iMCIvPjxwYXRoIGZpbGw9IiMxNTc2RjAiIGQ9Ik00My42MTEsMjAuMDgzIEwxMjQsMjAuMDgzIEwyNCwyNy45MTcgTDM1LjIzNSwyNy45MTcgQzMzLjc2LDMyLjY1MiAyOS4yODMsMzYgMjQsMzYgQzIxLjA3NCwzNiAxOC4zNzksMzQuOTk0IDE2LjMxOSwzMy4yNTYgTDkuOTEyLDM4LjI1OCBDMTMWMDQDOS40NzggMTguNzcyLDQyIDE4LjE2NCw0MSAyNCw0NCBDMTM2LjA0Niw0NCA0NCwzNS4wNzYgNDQsMjQgQzQ0LDIyLjY0MSA0My44NjIsMjEuMzEzIDQzLjYxMSwyMC4wODMgeiIgb3BhY2l0eT0iMCIvPjwvc3ZnPg==" alt="Google" />
+    Continuar con Google
+  </button>
+  <p style="font-size:11px;color:var(--muted)">Solo se pedirán permisos de lectura/escritura para tu hoja.</p>
+  <button onclick="showSetup()" style="background:none;border:none;color:var(--muted);font-size:12px;cursor:pointer;text-decoration:underline;margin-top:-8px">
+    ⚙ Cambiar configuración
+  </button>
+</div>
+
+<!-- ══════════════════════════════════════
+     PANTALLA 3: App principal
+═══════════════════════════════════════ -->
+<div id="app-screen" class="hidden"></div>
+
+<script src="app.js"></script>
+</body>
+</html>
