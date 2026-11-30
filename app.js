@@ -46,7 +46,29 @@ const VARIABLE_CATEGORIES = [
   'Cuotas 2',
 ];
 
-const EDITABLE_COLS = [...FIXED_CATEGORIES, ...VARIABLE_CATEGORIES];
+const SYSTEM_COLUMNS = new Set([
+  'fecha', 'conversion a pesos', 'conversion de dolares a pesos',
+  'total gastos', 'sueldo quincenal', 'restante', 'notas', 'columna 12'
+]);
+
+let customCategories = JSON.parse(localStorage.getItem('custom_categories') || '[]');
+
+function getVariableCategories() {
+  const seen = new Set(FIXED_CATEGORIES.map(normCol));
+  const list = [];
+  [...VARIABLE_CATEGORIES, ...customCategories].forEach(c => {
+    const n = normCol(c);
+    if (n && !seen.has(n)) {
+      seen.add(n);
+      list.push(c);
+    }
+  });
+  return list;
+}
+
+function getAllCategories() {
+  return [...FIXED_CATEGORIES, ...getVariableCategories()];
+}
 
 // Etiquetas amigables para mostrar en UI
 const DISPLAY_LABELS = {
@@ -86,6 +108,8 @@ let state = {
   gisReady: false,
   sheetRows: null,   // caché en memoria de todas las filas del Sheet (sin header)
   sheetHeaders: null,
+  sheetGid: null,    // sheetId numérico de la pestaña para aplicar colores
+  sheetColors: null, // mapa "rowIdx:colIdx" -> 'listo' | 'pendiente'
   sheetError: null,  // último error de sincronización para mostrarlo claro en pantalla
   colMap: null,      // mapa dinámico columna -> índice basado en fila 1
   rows: [],
@@ -466,11 +490,50 @@ async function fetchAllSheetRows(force = false) {
     state.sheetHeaders = allValues[0];
     state.colMap = buildColMap(allValues[0]);
     state.sheetRows = allValues.slice(1);
+    // Registrar columnas personalizadas que ya existan en la fila 1 del Sheet
+    allValues[0].forEach(h => {
+      const clean = String(h || '').trim();
+      const n = normCol(clean);
+      if (clean && !SYSTEM_COLUMNS.has(n) && !getAllCategories().some(c => normCol(c) === n)) {
+        customCategories.push(clean);
+      }
+    });
+    localStorage.setItem('custom_categories', JSON.stringify(customCategories));
   } else {
     state.sheetHeaders = SHEET_COLUMNS;
     state.colMap = buildColMap(null);
     state.sheetRows = allValues;
   }
+
+  // Obtener sheetId numérico y colores de celdas para restaurar listo/pendiente
+  try {
+    const meta = await sheetsFetch('?fields=sheets.properties(sheetId,title)');
+    const match = (meta.result.sheets || []).find(s => normCol(s.properties.title) === normCol(CONFIG.SHEET_NAME));
+    if (match) state.sheetGid = match.properties.sheetId;
+
+    const sheetEscaped = CONFIG.SHEET_NAME.replace(/'/g, "''");
+    const colorRange = `'${sheetEscaped}'!A2:Z`;
+    const fmtRes = await sheetsFetch(`?ranges=${encodeURIComponent(colorRange)}&fields=sheets.data.rowData.values.effectiveFormat.backgroundColor`);
+    const rowData = fmtRes.result?.sheets?.[0]?.data?.[0]?.rowData || [];
+    const colorsMap = {};
+    rowData.forEach((r, rIdx) => {
+      (r.values || []).forEach((cell, cIdx) => {
+        const bg = cell?.effectiveFormat?.backgroundColor;
+        if (!bg) return;
+        const red = bg.red || 0, green = bg.green || 0, blue = bg.blue || 0;
+        // Amarillo/ámbar = pendiente; verde = listo
+        if (red > 0.88 && green > 0.8 && blue < 0.82) {
+          colorsMap[`${rIdx}:${cIdx}`] = 'pendiente';
+        } else if (green > 0.85 && red < 0.88 && blue < 0.92) {
+          colorsMap[`${rIdx}:${cIdx}`] = 'listo';
+        }
+      });
+    });
+    state.sheetColors = colorsMap;
+  } catch (colorErr) {
+    console.warn('No se pudieron leer colores de celdas:', colorErr);
+  }
+
   return state.sheetRows;
 }
 
@@ -480,8 +543,9 @@ async function fetchAllSheetRows(force = false) {
 async function loadLastAmountsFromSheet() {
   try {
     const rows = await fetchAllSheetRows(true);
+    const cols = getAllCategories();
     rows.forEach(row => {
-      EDITABLE_COLS.forEach(col => {
+      cols.forEach(col => {
         const colIdx = getColIdx(col);
         if (colIdx < 0) return;
         const num = parseNumeric(row[colIdx]);
@@ -521,11 +585,12 @@ async function loadPeriodFromSheet(forceRefresh = false) {
     rows.forEach((row, ri) => {
       const rowDate = parseSheetDate(row[0]);
       if (sameQuincena(rowDate, targetDate)) {
-        EDITABLE_COLS.forEach(col => {
+        getAllCategories().forEach(col => {
           const colIdx = getColIdx(col);
           const val = colIdx >= 0 ? parseNumeric(row[colIdx]) : NaN;
           if (!isNaN(val) && val > 0) {
-            state.rows.push({ categoria: col, monto: val, estado: 'listo', sheetRow: ri + 2 });
+            const colorStatus = state.sheetColors?.[`${ri}:${colIdx}`] || 'listo';
+            state.rows.push({ categoria: col, monto: val, estado: colorStatus, sheetRow: ri + 2 });
           }
         });
         const notaIdx = getColIdx('Notas');
@@ -556,20 +621,54 @@ async function saveToSheet() {
   if (state.saving) return;
   if (!CONFIG.SHEET_ID) { showToast('Configura el ID de tu hoja primero', 'error'); return; }
 
+  // Validar que todas las filas tengan estado obligatorio ('listo' o 'pendiente')
+  const missingStatus = state.rows.some(r => r.estado !== 'listo' && r.estado !== 'pendiente');
+  if (missingStatus) {
+    showToast('Selecciona Listo o Pendiente en todos los pagos', 'error');
+    return;
+  }
+
   state.saving = true;
   renderApp();
   showLoading(true);
 
   try {
-    const colCount = Math.max(SHEET_COLUMNS.length, Object.keys(state.colMap || {}).length);
+    const sheetEscaped = CONFIG.SHEET_NAME.replace(/'/g, "''");
+
+    // 1. Verificar si hay categorías nuevas que aún no tienen columna en la fila 1 del Sheet
+    if (!state.colMap) await fetchAllSheetRows(true);
+    const headers = [...(state.sheetHeaders || SHEET_COLUMNS)];
+    let headersChanged = false;
+    state.rows.forEach(r => {
+      const n = normCol(r.categoria);
+      if (n && !(n in state.colMap)) {
+        const newIdx = headers.length;
+        headers.push(r.categoria);
+        state.colMap[n] = newIdx;
+        headersChanged = true;
+      }
+    });
+
+    if (headersChanged) {
+      state.sheetHeaders = headers;
+      const headerRange = `'${sheetEscaped}'!A1`;
+      await sheetsFetch(`/values/${encodeURIComponent(headerRange)}?valueInputOption=USER_ENTERED`, {
+        method: 'PUT',
+        body: JSON.stringify({ values: [headers] }),
+      });
+    }
+
+    const colCount = Math.max(headers.length, Object.keys(state.colMap || {}).length);
     const rowData = new Array(colCount).fill('');
     rowData[0] = state.period.date;
 
+    const cellStatuses = {}; // colIdx -> 'listo' | 'pendiente'
     state.rows.forEach(r => {
       const colIdx = getColIdx(r.categoria);
       const val = parseFloat(r.monto);
       if (colIdx >= 0 && !isNaN(val) && val > 0) {
         rowData[colIdx] = (parseFloat(rowData[colIdx]) || 0) + val;
+        cellStatuses[colIdx] = r.estado === 'pendiente' ? 'pendiente' : 'listo';
       }
     });
 
@@ -583,7 +682,6 @@ async function saveToSheet() {
     if (restIdx >= 0) rowData[restIdx] = state.sueldo - total;
     if (notasIdx >= 0) rowData[notasIdx] = state.notas;
 
-    const sheetEscaped = CONFIG.SHEET_NAME.replace(/'/g, "''");
     const colARange = `'${sheetEscaped}'!A:A`;
     const readRes = await sheetsFetch(`/values/${encodeURIComponent(colARange)}?valueRenderOption=UNFORMATTED_VALUE`);
     const colA = (readRes.result.values || []).map(r => r[0] || '');
@@ -599,15 +697,44 @@ async function saveToSheet() {
         method: 'PUT',
         body: JSON.stringify({ values: [rowData] }),
       });
-      showToast('✅ Guardado — quincena actualizada');
     } else {
-      await sheetsFetch(`/values/${encodeURIComponent(colARange)}:append?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS`, {
+      const appendRes = await sheetsFetch(`/values/${encodeURIComponent(colARange)}:append?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS`, {
         method: 'POST',
         body: JSON.stringify({ values: [rowData] }),
       });
-      showToast('✅ Guardado — nueva quincena creada');
+      const updatedRange = appendRes.result?.updates?.updatedRange || '';
+      const rowMatch = updatedRange.match(/![A-Z]+(\d+)/);
+      if (rowMatch) targetRow = parseInt(rowMatch[1], 10);
     }
 
+    // 2. Aplicar color verde (listo) o amarillo (pendiente) en las celdas de la hoja
+    if (targetRow > 0 && state.sheetGid != null && Object.keys(cellStatuses).length > 0) {
+      const requests = Object.entries(cellStatuses).map(([cIdxStr, status]) => {
+        const cIdx = parseInt(cIdxStr, 10);
+        const bg = status === 'listo'
+          ? { red: 0.82, green: 0.96, blue: 0.87 }
+          : { red: 1.0, green: 0.94, blue: 0.76 };
+        return {
+          repeatCell: {
+            range: {
+              sheetId: state.sheetGid,
+              startRowIndex: targetRow - 1,
+              endRowIndex: targetRow,
+              startColumnIndex: cIdx,
+              endColumnIndex: cIdx + 1,
+            },
+            cell: { userEnteredFormat: { backgroundColor: bg } },
+            fields: 'userEnteredFormat.backgroundColor',
+          },
+        };
+      });
+      await sheetsFetch(':batchUpdate', {
+        method: 'POST',
+        body: JSON.stringify({ requests }),
+      });
+    }
+
+    showToast('✅ Guardado con colores en Sheet');
     await loadLastAmountsFromSheet();
   } catch (e) {
     console.error(e);
@@ -626,14 +753,37 @@ async function saveToSheet() {
 // ══════════════════════════════════════════════
 // MANEJO DE FILAS Y PAGOS FIJOS
 // ══════════════════════════════════════════════
-function addRow(cat, defaultStatus = '') {
-  const categoria = cat || EDITABLE_COLS[0];
-  const monto = lastAmounts[categoria] || '';
-  state.rows.push({ categoria, monto, estado: defaultStatus });
+function addRow(cat, defaultStatus = 'pendiente') {
+  const allCats = getAllCategories();
+  const categoria = cat || allCats[0];
+  const monto = lastAmounts[categoria] != null ? lastAmounts[categoria] : '';
+  const estado = defaultStatus === 'listo' ? 'listo' : 'pendiente';
+  state.rows.push({ categoria, monto, estado });
   renderApp();
   setTimeout(() => {
     document.getElementById('rows-list')?.lastElementChild?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   }, 80);
+}
+
+function addCustomCategory(targetRowIdx = null) {
+  const raw = prompt('Nombre del nuevo campo / persona (se creará una columna en tu Sheet):');
+  if (!raw || !raw.trim()) {
+    if (targetRowIdx !== null) renderApp();
+    return;
+  }
+  const name = raw.trim();
+  if (!getAllCategories().some(c => normCol(c) === normCol(name))) {
+    customCategories.push(name);
+    localStorage.setItem('custom_categories', JSON.stringify(customCategories));
+  }
+  if (targetRowIdx !== null && state.rows[targetRowIdx]) {
+    state.rows[targetRowIdx].categoria = name;
+    state.rows[targetRowIdx].monto = lastAmounts[name] != null ? lastAmounts[name] : '';
+    renderApp();
+  } else {
+    addRow(name, 'pendiente');
+  }
+  showToast(`Campo "${name}" agregado ✨`);
 }
 
 function payFixed(cat) {
@@ -657,6 +807,10 @@ function removeRow(i) {
 
 function updateRowField(i, field, value) {
   if (field === 'categoria') {
+    if (value === '__nueva__') {
+      addCustomCategory(i);
+      return;
+    }
     const oldCat = state.rows[i].categoria;
     const oldLast = lastAmounts[oldCat];
     const curVal = parseFloat(state.rows[i].monto);
@@ -687,7 +841,8 @@ function applyLast(i) {
 }
 
 function setStatus(i, status) {
-  state.rows[i].estado = state.rows[i].estado === status ? '' : status;
+  // Obligatorio: solo alterna entre 'listo' y 'pendiente' (nunca vacío)
+  state.rows[i].estado = status === 'listo' ? 'listo' : 'pendiente';
   renderApp();
 }
 
@@ -698,7 +853,7 @@ function applyAllLasts() {
       state.rows.push({
         categoria: cat,
         monto: lastAmounts[cat] != null ? lastAmounts[cat] : '',
-        estado: '',
+        estado: 'pendiente',
       });
     });
     renderApp();
@@ -780,20 +935,23 @@ function renderApp() {
     </div>
   `).join('');
 
+  const varCats = getVariableCategories();
   const rowsHTML = state.rows.map((r, i) => {
     const last = lastAmounts[r.categoria];
     const isFixed = FIXED_CATEGORIES.includes(r.categoria);
+    const curEstado = r.estado === 'listo' ? 'listo' : 'pendiente';
     return `
-    <div class="expense-row ${r.estado === 'listo' ? 'is-listo' : ''}">
+    <div class="expense-row ${curEstado === 'listo' ? 'is-listo' : ''}">
       <div class="row-main">
         <div>
           <select onchange="updateRowField(${i},'categoria',this.value)">
             <optgroup label="Pagos fijos">
-              ${FIXED_CATEGORIES.map(c => `<option value="${c}" ${c === r.categoria ? 'selected' : ''}>${labelOf(c)}</option>`).join('')}
+              ${FIXED_CATEGORIES.map(c => `<option value="${escapeHTML(c)}" ${c === r.categoria ? 'selected' : ''}>${escapeHTML(labelOf(c))}</option>`).join('')}
             </optgroup>
-            <optgroup label="Variables">
-              ${VARIABLE_CATEGORIES.map(c => `<option value="${c}" ${c === r.categoria ? 'selected' : ''}>${labelOf(c)}</option>`).join('')}
+            <optgroup label="Variables / Personalizados">
+              ${varCats.map(c => `<option value="${escapeHTML(c)}" ${c === r.categoria ? 'selected' : ''}>${escapeHTML(labelOf(c))}</option>`).join('')}
             </optgroup>
+            <option value="__nueva__">+ Nuevo campo / columna…</option>
           </select>
         </div>
         <div>
@@ -806,18 +964,22 @@ function renderApp() {
       <div class="row-footer">
         <span class="row-tag">${isFixed ? '📌 Fijo' : '🔀 Variable'}</span>
         <div class="row-status">
-          <button class="status-pill ${r.estado === 'listo' ? 'active-listo' : ''}" onclick="setStatus(${i},'listo')">✓ Listo</button>
-          <button class="status-pill ${r.estado === 'pendiente' ? 'active-pendiente' : ''}" onclick="setStatus(${i},'pendiente')">⏳ Pendiente</button>
+          <button class="status-pill ${curEstado === 'listo' ? 'active-listo' : ''}" onclick="setStatus(${i},'listo')">✓ Listo</button>
+          <button class="status-pill ${curEstado === 'pendiente' ? 'active-pendiente' : ''}" onclick="setStatus(${i},'pendiente')">⏳ Pendiente</button>
         </div>
       </div>
     </div>`;
   }).join('');
 
-  const quickVarHTML = VARIABLE_CATEGORIES.filter(c => lastAmounts[c] != null).map(c => `
-    <button class="quick-btn" onclick="addRow('${c}')">
-      <span class="qcat">${labelOf(c)}</span>
-      <span class="qamt">${c === 'Dólares' ? 'USD' : 'RD$'} ${fmt(lastAmounts[c])}</span>
-    </button>`).join('');
+  const quickVarHTML = varCats.map(c => `
+    <button class="quick-btn" onclick="addRow('${escapeHTML(c)}')">
+      <span class="qcat">${escapeHTML(labelOf(c))}</span>
+      <span class="qamt">${lastAmounts[c] != null ? `${c === 'Dólares' ? 'USD' : 'RD$'} ${fmt(lastAmounts[c])}` : 'Sin monto previo'}</span>
+    </button>`).join('') + `
+    <button class="quick-btn" style="border-style:dashed;border-color:var(--primary)" onclick="addCustomCategory()">
+      <span class="qcat" style="color:#a5b4fc">+ Nuevo campo</span>
+      <span class="qamt">Crea columna en Sheet</span>
+    </button>`;
 
   // Tabla 1: Detalle de lo agregado en la quincena actual
   const detailTableRows = state.rows.map(r => {
@@ -847,7 +1009,7 @@ function renderApp() {
       if (!/^\d{4}-\d{2}-\d{2}$/.test(dStr)) return;
       const items = [];
       let rowSum = 0;
-      EDITABLE_COLS.forEach(col => {
+      getAllCategories().forEach(col => {
         const idx = getColIdx(col);
         const val = idx >= 0 ? parseNumeric(row[idx]) : NaN;
         if (!isNaN(val) && val > 0) {
@@ -1095,7 +1257,7 @@ function renderSheetModalTable() {
   const q = (document.getElementById('sheet-search')?.value || '').trim().toLowerCase();
 
   // Mostrar de más reciente a más antigua para revisar fácil
-  const indexed = rows.map((r, i) => ({ row: r, rowNum: i + 2 })).reverse();
+  const indexed = rows.map((r, i) => ({ row: r, rIdx: i })).reverse();
   const filtered = q
     ? indexed.filter(({ row }) => {
         const dStr = parseSheetDate(row[0]);
@@ -1110,17 +1272,24 @@ function renderSheetModalTable() {
 
   const ths = `<th class="sticky-col">Fecha</th>` + headers.slice(1).map(h => `<th>${escapeHTML(h || '')}</th>`).join('');
 
-  const trs = filtered.map(({ row }) => {
+  const trs = filtered.map(({ row, rIdx }) => {
     const dStr = parseSheetDate(row[0]);
     const hasDate = /^\d{4}-\d{2}-\d{2}$/.test(dStr);
     const isActive = hasDate && sameQuincena(dStr, state.period.date);
 
     const firstCell = `<td class="sticky-col">${escapeHTML(hasDate ? dStr : (row[0] ?? ''))}</td>`;
     const otherCells = headers.slice(1).map((_, idx) => {
-      const val = row[idx + 1];
-      if (val == null || val === '') return '<td style="color:var(--muted)">—</td>';
-      if (typeof val === 'number') return `<td class="text-right">${fmt(val)}</td>`;
-      return `<td>${escapeHTML(String(val))}</td>`;
+      const cIdx = idx + 1;
+      const val = row[cIdx];
+      const st = state.sheetColors?.[`${rIdx}:${cIdx}`];
+      const bgStyle = st === 'listo'
+        ? 'background:rgba(16,185,129,0.16);'
+        : st === 'pendiente'
+          ? 'background:rgba(245,158,11,0.18);'
+          : '';
+      if (val == null || val === '') return `<td style="color:var(--muted);${bgStyle}">—</td>`;
+      if (typeof val === 'number') return `<td class="text-right" style="${bgStyle}">${fmt(val)}</td>`;
+      return `<td style="${bgStyle}">${escapeHTML(String(val))}</td>`;
     }).join('');
 
     const onclick = hasDate ? `onclick="jumpToDate('${dStr}');closeSheetModal()"` : '';
