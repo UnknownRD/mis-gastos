@@ -21,7 +21,7 @@ const SHEET_COLUMNS = [
   'Fecha', 'Mami', 'Tarjeta', 'Cuotas', 'Préstamo', 'Casa',
   'Dólares', 'Conversion a pesos', 'Conversion de dolares a pesos',
   'Internet', 'Transporte', 'SUPERMERCADO', 'Ahorros',
-  'Crediclick', 'Columna 12', 'Cuotas 2', 'Tarjeta de credito',
+  'Crediclick', 'Columna 12', 'Tarjeta de credito',
   'Total Gastos', 'Sueldo Quincenal', 'Restante', 'Notas'
 ];
 
@@ -43,7 +43,6 @@ const VARIABLE_CATEGORIES = [
   'Crediclick',
   'Tarjeta de credito',
   'Dólares',
-  'Cuotas 2',
 ];
 
 const SYSTEM_COLUMNS = new Set([
@@ -93,7 +92,6 @@ let lastAmounts = {
   "Crediclick":         1643.43,
   "Tarjeta de credito": 6002.3,
   "Dólares":            4.5,
-  "Cuotas 2":           0,
 };
 
 // ══════════════════════════════════════════════
