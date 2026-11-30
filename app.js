@@ -140,6 +140,15 @@ async function goToToday() {
   renderApp();
 }
 
+async function jumpToDate(dateStr) {
+  const parts = dateStr.split('-').map(Number);
+  if (parts.length < 3 || parts.some(isNaN)) return;
+  state.period = formatPeriod(parts[0], parts[1] - 1, parts[2]);
+  await loadPeriodFromSheet();
+  renderApp();
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+
 // ══════════════════════════════════════════════
 // GOOGLE API INIT
 // ══════════════════════════════════════════════
@@ -580,6 +589,63 @@ function renderApp() {
       <span class="qamt">${c === 'Dólares' ? 'USD' : 'RD$'} ${fmt(lastAmounts[c])}</span>
     </button>`).join('');
 
+  // Tabla 1: Detalle de lo agregado en la quincena actual
+  const detailTableRows = state.rows.map(r => {
+    const amt = parseFloat(r.monto) || 0;
+    const last = lastAmounts[r.categoria];
+    let diffHTML = '<span class="diff-eq">—</span>';
+    if (last != null && amt > 0) {
+      const diff = amt - last;
+      if (Math.abs(diff) < 0.01) diffHTML = '<span class="diff-eq">= igual</span>';
+      else if (diff > 0) diffHTML = `<span class="diff-up">+${fmt(diff)}</span>`;
+      else diffHTML = `<span class="diff-down">${fmt(diff)}</span>`;
+    }
+    return `
+      <tr>
+        <td><strong>${labelOf(r.categoria)}</strong></td>
+        <td class="text-right">${r.categoria === 'Dólares' ? 'USD' : 'RD$'} ${fmt(amt)}</td>
+        <td class="text-right">${diffHTML}</td>
+      </tr>
+    `;
+  }).join('');
+
+  // Tabla 2: Histórico de quincenas guardadas en el Sheet (últimas 10, más reciente arriba)
+  const historyEntries = [];
+  if (Array.isArray(state.sheetRows)) {
+    state.sheetRows.forEach(row => {
+      const dStr = parseSheetDate(row[0]);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(dStr)) return;
+      const items = [];
+      let rowSum = 0;
+      EDITABLE_COLS.forEach(col => {
+        const idx = SHEET_COLUMNS.indexOf(col);
+        const raw = idx >= 0 ? row[idx] : null;
+        const val = raw != null ? parseFloat(String(raw).replace(/,/g, '')) : NaN;
+        if (!isNaN(val) && val > 0) {
+          items.push({ cat: col, val });
+          if (col !== 'Dólares') rowSum += val;
+        }
+      });
+      if (items.length > 0) {
+        historyEntries.push({ date: dStr, items, total: rowSum });
+      }
+    });
+  }
+  const recentHistory = historyEntries.slice(-10).reverse();
+  const historyRowsHTML = recentHistory.map(h => {
+    const isActive = sameQuincena(h.date, state.period.date);
+    const chips = h.items.map(it =>
+      `<span class="chip-mini">${labelOf(it.cat)}: ${fmt(it.val)}</span>`
+    ).join('');
+    return `
+      <tr class="clickable ${isActive ? 'active-period' : ''}" onclick="jumpToDate('${h.date}')">
+        <td style="white-space:nowrap"><strong>${h.date}</strong></td>
+        <td>${chips}</td>
+        <td class="text-right" style="white-space:nowrap"><strong>RD$ ${fmt(h.total)}</strong></td>
+      </tr>
+    `;
+  }).join('');
+
   app.innerHTML = `
     <!-- Selector de quincena -->
     <div id="period-bar">
@@ -654,6 +720,58 @@ function renderApp() {
     </div>
     <textarea id="notes-area" rows="2" placeholder="Ej: Tarjeta incluye 15 USD…"
       oninput="state.notas=this.value">${state.notas}</textarea>
+
+    <!-- Tablita de lo agregado en esta quincena -->
+    <div class="section-header">
+      <div class="section-title">📋 Resumen de esta quincena</div>
+      <span class="badge-count">${state.period.label}</span>
+    </div>
+    <div class="history-card">
+      <div class="history-scroll">
+        <table class="history-table">
+          <thead>
+            <tr>
+              <th>Concepto</th>
+              <th class="text-right">Monto</th>
+              <th class="text-right">vs Último</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${detailTableRows || '<tr><td colspan="3" style="text-align:center;color:var(--muted);padding:16px">No hay pagos registrados en esta quincena.</td></tr>'}
+          </tbody>
+          ${state.rows.length > 0 ? `
+          <tfoot>
+            <tr>
+              <td>Total</td>
+              <td class="text-right">RD$ ${fmt(total)}</td>
+              <td class="text-right ${rest >= 0 ? 'val-green' : 'val-red'}">Rest: ${fmt(rest)}</td>
+            </tr>
+          </tfoot>` : ''}
+        </table>
+      </div>
+    </div>
+
+    <!-- Tablita histórica de quincenas anteriores -->
+    <div class="section-header">
+      <div class="section-title">📅 Histórico de quincenas</div>
+      <span class="badge-count">${recentHistory.length} recientes</span>
+    </div>
+    <div class="history-card">
+      <div class="history-scroll">
+        <table class="history-table">
+          <thead>
+            <tr>
+              <th>Fecha</th>
+              <th>Qué se agregó</th>
+              <th class="text-right">Total</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${historyRowsHTML || '<tr><td colspan="3" style="text-align:center;color:var(--muted);padding:16px">Sin histórico disponible aún.</td></tr>'}
+          </tbody>
+        </table>
+      </div>
+    </div>
 
     <!-- Barra inferior fija -->
     <div id="bottom-bar">
