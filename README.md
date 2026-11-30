@@ -11,7 +11,7 @@ Aplicación web progresiva (**PWA**) personal para controlar pagos recurrentes p
 - **Último monto automático:** al agregar cualquier categoría, toma automáticamente el último monto registrado en tu hoja de cálculo (con un botón rápido `↩ Último` para aplicarlo en cualquier momento).
 - **Listado de pagos fijos pendientes (`📌`):** muestra el progreso (`X/7 listos`) de tus 7 pagos fijos (**Mami, Cuotas, Casa, Internet, Transporte, Supermercado, Ahorros**) con un botón **`+ Pagar`** que los agrega marcados como listos.
 - **Pagos variables (`🔀`):** accesos rápidos para **Tarjeta, Préstamo, Crediclick, Tarjeta de crédito, Dólares y Cuotas 2**.
-- **Cálculo en tiempo real:** sueldo quincenal por defecto de **`RD$ 25,523`** (editable por quincena), cálculo instantáneo del **Total**, **Restante disponible** y barra de progreso.
+- **Cálculo en tiempo real:** sueldo quincenal preconfigurado (editable por quincena), cálculo instantáneo del **Total**, **Restante disponible** y barra de progreso.
 - **Navegación por quincena (`◀` / `▶`):** muestra el día exacto de la quincena (ej. `15 de Noviembre, 2026` o `30 de Noviembre, 2026`), con botón **Hoy** para volver al periodo actual.
 - **Tablas de histórico en pantalla:**
   - **📋 Resumen de esta quincena:** detalle de conceptos agregados y comparación contra el último monto (`vs Último`).
