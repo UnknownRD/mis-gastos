@@ -158,21 +158,8 @@ async function jumpToDate(dateStr) {
 }
 
 // ══════════════════════════════════════════════
-// GOOGLE API INIT
+// GOOGLE API INIT & AUTH (sin depender de gapi.js)
 // ══════════════════════════════════════════════
-function gapiLoaded() {
-  gapi.load('client', async () => {
-    try {
-      await gapi.client.init({ discoveryDocs: CONFIG.DISCOVERY_DOCS });
-      state.gapiReady = true;
-      checkReady();
-    } catch (e) {
-      console.error('Error iniciando GAPI:', e);
-      showToast('Error cargando Google API', 'error');
-    }
-  });
-}
-
 function gisLoaded() {
   const apiLoading = document.getElementById('api-loading');
   const btnSignin = document.getElementById('btn-signin');
@@ -181,16 +168,23 @@ function gisLoaded() {
 
   if (!CONFIG.CLIENT_ID) { showSetup(); return; }
 
-  state.tokenClient = google.accounts.oauth2.initTokenClient({
-    client_id: CONFIG.CLIENT_ID,
-    scope: CONFIG.SCOPES,
-    callback: (tokenResponse) => {
-      if (tokenResponse.error) { showToast('Error de autenticación', 'error'); return; }
-      onSignedIn();
-    },
-  });
-  state.gisReady = true;
-  checkReady();
+  try {
+    state.tokenClient = google.accounts.oauth2.initTokenClient({
+      client_id: CONFIG.CLIENT_ID,
+      scope: CONFIG.SCOPES,
+      callback: (tokenResponse) => {
+        if (tokenResponse.error) {
+          showToast(`Error OAuth: ${tokenResponse.error}`, 'error');
+          return;
+        }
+        saveTokenData(tokenResponse);
+        onSignedIn();
+      },
+    });
+    state.gisReady = true;
+  } catch (e) {
+    console.warn('GIS init fallback:', e);
+  }
 }
 
 function getSavedToken() {
@@ -209,6 +203,10 @@ function getSavedToken() {
   }
 }
 
+function getAccessToken() {
+  return getSavedToken()?.access_token || '';
+}
+
 function saveTokenData(tokenObj) {
   if (!tokenObj || !tokenObj.access_token) return;
   const expiresIn = parseInt(tokenObj.expires_in, 10) || 3500;
@@ -221,7 +219,7 @@ function saveTokenData(tokenObj) {
   sessionStorage.setItem('gapi_token', str);
 }
 
-// Captura el token si regresamos de OAuth redirect en el mismo navegador (Android PWA)
+// Captura el token si regresamos de OAuth redirect en el mismo navegador
 function captureHashToken() {
   if (!window.location.hash) return;
   const params = new URLSearchParams(window.location.hash.substring(1));
@@ -258,17 +256,7 @@ function startRedirectSignIn() {
   authUrl.searchParams.set('scope', CONFIG.SCOPES + ' openid email profile');
   authUrl.searchParams.set('include_granted_scopes', 'true');
   authUrl.searchParams.set('prompt', 'select_account');
-  window.location.assign(authUrl.toString());
-}
-
-function checkReady() {
-  if (state.gapiReady && (state.gisReady || isMobileOrStandalone())) {
-    const savedToken = getSavedToken();
-    if (savedToken) {
-      gapi.client.setToken(savedToken);
-      onSignedIn();
-    }
-  }
+  window.location.href = authUrl.toString();
 }
 
 function reauth() {
@@ -277,13 +265,12 @@ function reauth() {
   if (isMobileOrStandalone() || !state.tokenClient) {
     startRedirectSignIn();
   } else {
-    state.tokenClient.requestAccessToken({ prompt: '' });
+    state.tokenClient.requestAccessToken({ prompt: 'select_account' });
   }
 }
 
 function signIn() {
   if (!CONFIG.CLIENT_ID || !CONFIG.SHEET_ID) { showSetup(); return; }
-  // En Android / PWA standalone el popup se cierra solo; usar redirección en la misma ventana
   if (isMobileOrStandalone() || !state.tokenClient) {
     startRedirectSignIn();
     return;
@@ -292,34 +279,43 @@ function signIn() {
 }
 
 function signOut() {
-  const token = gapi.client.getToken();
-  if (token) {
-    try { google.accounts.oauth2.revoke(token.access_token); } catch {}
-    gapi.client.setToken(null);
+  const token = getAccessToken();
+  if (token && window.google?.accounts?.oauth2) {
+    try { google.accounts.oauth2.revoke(token); } catch {}
   }
   localStorage.removeItem('gapi_token');
   sessionStorage.removeItem('gapi_token');
   state.user = null;
   state.rows = [];
+  state.sheetRows = null;
   showAuth();
 }
 
 async function onSignedIn() {
+  const token = getAccessToken();
+  if (!token) {
+    showAuth();
+    return;
+  }
+
   try {
     showLoading(true);
-    saveTokenData(gapi.client.getToken());
-
-    const resp = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
-      headers: { Authorization: `Bearer ${gapi.client.getToken().access_token}` }
-    });
-    if (!resp.ok) {
-      localStorage.removeItem('gapi_token');
-      sessionStorage.removeItem('gapi_token');
-      gapi.client.setToken(null);
-      showAuth();
-      return;
+    try {
+      const resp = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      if (resp.status === 401) {
+        localStorage.removeItem('gapi_token');
+        sessionStorage.removeItem('gapi_token');
+        showAuth();
+        return;
+      }
+      if (resp.ok) {
+        state.user = await resp.json();
+      }
+    } catch {
+      state.user = state.user || { given_name: 'Usuario' };
     }
-    state.user = await resp.json();
 
     await loadLastAmountsFromSheet();
     await loadPeriodFromSheet();
@@ -327,7 +323,7 @@ async function onSignedIn() {
     showApp();
     renderApp();
 
-    const nombre = state.user.given_name || state.user.name || state.user.email || 'bienvenido';
+    const nombre = state.user?.given_name || state.user?.name || state.user?.email || 'bienvenido';
     showToast(`¡Hola, ${nombre}! ✅`);
   } catch (e) {
     console.error(e);
@@ -336,6 +332,31 @@ async function onSignedIn() {
   } finally {
     showLoading(false);
   }
+}
+
+async function sheetsFetch(path, options = {}) {
+  const token = getAccessToken();
+  if (!token) {
+    const err = new Error('No token');
+    err.status = 401;
+    throw err;
+  }
+  const res = await fetch(`https://sheets.googleapis.com/v4/spreadsheets/${CONFIG.SHEET_ID}${path}`, {
+    ...options,
+    headers: {
+      Authorization: `Bearer ${token}`,
+      'Content-Type': 'application/json',
+      ...(options.headers || {}),
+    },
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const err = new Error(data?.error?.message || `HTTP ${res.status}`);
+    err.status = res.status;
+    err.result = data;
+    throw err;
+  }
+  return { result: data };
 }
 
 // ══════════════════════════════════════════════
@@ -409,11 +430,7 @@ async function fetchAllSheetRows(force = false) {
 
   const tryRead = async (sheetName) => {
     const range = `'${sheetName.replace(/'/g, "''")}'!A1:Z`;
-    return await gapi.client.sheets.spreadsheets.values.get({
-      spreadsheetId: CONFIG.SHEET_ID,
-      range,
-      valueRenderOption: 'UNFORMATTED_VALUE',
-    });
+    return await sheetsFetch(`/values/${encodeURIComponent(range)}?valueRenderOption=UNFORMATTED_VALUE`);
   };
 
   let res;
@@ -422,10 +439,7 @@ async function fetchAllSheetRows(force = false) {
   } catch (err) {
     // Si falla por nombre de pestaña inválido (400), buscar las pestañas reales del documento
     if (err.status === 400) {
-      const meta = await gapi.client.sheets.spreadsheets.get({
-        spreadsheetId: CONFIG.SHEET_ID,
-        fields: 'sheets.properties.title',
-      });
+      const meta = await sheetsFetch('?fields=sheets.properties.title');
       const titles = (meta.result.sheets || []).map(s => s.properties.title);
       if (titles.length === 0) throw err;
 
@@ -571,11 +585,8 @@ async function saveToSheet() {
     if (notasIdx >= 0) rowData[notasIdx] = state.notas;
 
     const sheetEscaped = CONFIG.SHEET_NAME.replace(/'/g, "''");
-    const readRes = await gapi.client.sheets.spreadsheets.values.get({
-      spreadsheetId: CONFIG.SHEET_ID,
-      range: `'${sheetEscaped}'!A:A`,
-      valueRenderOption: 'UNFORMATTED_VALUE',
-    });
+    const colARange = `'${sheetEscaped}'!A:A`;
+    const readRes = await sheetsFetch(`/values/${encodeURIComponent(colARange)}?valueRenderOption=UNFORMATTED_VALUE`);
     const colA = (readRes.result.values || []).map(r => r[0] || '');
     let targetRow = -1;
     colA.forEach((val, i) => {
@@ -584,20 +595,16 @@ async function saveToSheet() {
     });
 
     if (targetRow > 0) {
-      await gapi.client.sheets.spreadsheets.values.update({
-        spreadsheetId: CONFIG.SHEET_ID,
-        range: `'${sheetEscaped}'!A${targetRow}`,
-        valueInputOption: 'USER_ENTERED',
-        resource: { values: [rowData] },
+      const updateRange = `'${sheetEscaped}'!A${targetRow}`;
+      await sheetsFetch(`/values/${encodeURIComponent(updateRange)}?valueInputOption=USER_ENTERED`, {
+        method: 'PUT',
+        body: JSON.stringify({ values: [rowData] }),
       });
       showToast('✅ Guardado — quincena actualizada');
     } else {
-      await gapi.client.sheets.spreadsheets.values.append({
-        spreadsheetId: CONFIG.SHEET_ID,
-        range: `'${sheetEscaped}'!A:A`,
-        valueInputOption: 'USER_ENTERED',
-        insertDataOption: 'INSERT_ROWS',
-        resource: { values: [rowData] },
+      await sheetsFetch(`/values/${encodeURIComponent(colARange)}:append?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS`, {
+        method: 'POST',
+        body: JSON.stringify({ values: [rowData] }),
       });
       showToast('✅ Guardado — nueva quincena creada');
     }
@@ -1171,21 +1178,21 @@ window.onload = () => {
     return;
   }
 
-  if (typeof gapi !== 'undefined' && !state.gapiReady) gapiLoaded();
-  if (typeof google !== 'undefined' && google.accounts?.oauth2 && !state.gisReady) gisLoaded();
+  // Si ya tenemos token válido (ej: regreso de OAuth redirect), entrar directo
+  if (getAccessToken()) {
+    const apiLoading = document.getElementById('api-loading');
+    const btnSignin = document.getElementById('btn-signin');
+    if (apiLoading) apiLoading.style.display = 'none';
+    if (btnSignin) btnSignin.style.display = 'flex';
+    onSignedIn();
+    return;
+  }
 
+  // En móvil / si GIS tarda o está bloqueado, mostrar el botón igual (usa redirect directo)
   setTimeout(() => {
-    if (!state.gisReady) {
-      const apiLoading = document.getElementById('api-loading');
-      if (apiLoading) {
-        apiLoading.innerHTML = `
-          ⚠️ Las APIs de Google no cargaron.<br>
-          <strong>Si usas Brave:</strong> desactiva Shields (🦁) para este sitio y recarga.
-        `;
-        apiLoading.style.color = 'var(--warning)';
-        const btn = document.getElementById('btn-signin');
-        if (btn) btn.style.display = 'flex';
-      }
-    }
-  }, 7000);
+    const apiLoading = document.getElementById('api-loading');
+    const btnSignin = document.getElementById('btn-signin');
+    if (apiLoading) apiLoading.style.display = 'none';
+    if (btnSignin) btnSignin.style.display = 'flex';
+  }, 1500);
 };

@@ -106,7 +106,7 @@
     <button onclick="showSetup()" style="background:none;border:none;color:var(--muted);font-size:12px;cursor:pointer;text-decoration:underline">
       ⚙ Configurar Sheet / Client ID
     </button>
-    <div style="font-size:10px;color:var(--muted);opacity:0.6">v14</div>
+    <div style="font-size:10px;color:var(--muted);opacity:0.6">v15</div>
   </div>
 </div>
 
@@ -137,9 +137,8 @@
   </div>
 </div>
 
-<!-- Cargar app.js PRIMERO para que gapiLoaded() y gisLoaded() ya existan -->
+<!-- Cargar app.js PRIMERO; GIS opcional para popup en PC (Android usa redirect directo) -->
 <script src="app.js"></script>
-<script src="https://apis.google.com/js/api.js" async defer onload="gapiLoaded()"></script>
 <script src="https://accounts.google.com/gsi/client" async defer onload="gisLoaded()"></script>
 </body>
 </html>
