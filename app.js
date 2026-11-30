@@ -1,11 +1,8 @@
 /* =====================================================
-   app.js — Mis Gastos Quincenales PWA
+   app.js — Pagos Recurrentes PWA
    Google Sheets API + OAuth2 (sin backend)
    ===================================================== */
 
-// ══════════════════════════════════════════════
-// CONFIGURACIÓN
-// ══════════════════════════════════════════════
 const CONFIG = {
   CLIENT_ID: localStorage.getItem('gcp_client_id') || '',
   SHEET_ID: localStorage.getItem('sheet_id') || '',
@@ -22,23 +19,50 @@ const SHEET_COLUMNS = [
   'Total Gastos', 'Sueldo Quincenal', 'Restante', 'Notas'
 ];
 
-const EDITABLE_COLS = [
-  'Mami', 'Tarjeta', 'Cuotas', 'Préstamo', 'Casa',
-  'Dólares', 'Internet', 'Transporte', 'SUPERMERCADO',
-  'Ahorros', 'Crediclick', 'Cuotas 2', 'Tarjeta de credito'
+// Pagos FIJOS recurrentes (se muestran en la lista de pendientes)
+const FIXED_CATEGORIES = [
+  'Mami',
+  'Cuotas',
+  'Casa',
+  'Internet',
+  'Transporte',
+  'SUPERMERCADO',
+  'Ahorros',
 ];
 
+// Pagos VARIABLES / no fijos
+const VARIABLE_CATEGORIES = [
+  'Tarjeta',
+  'Préstamo',
+  'Crediclick',
+  'Tarjeta de credito',
+  'Dólares',
+  'Cuotas 2',
+];
+
+const EDITABLE_COLS = [...FIXED_CATEGORIES, ...VARIABLE_CATEGORIES];
+
+// Etiquetas amigables para mostrar en UI
+const DISPLAY_LABELS = {
+  'SUPERMERCADO': 'Supermercado',
+  'Tarjeta de credito': 'Tarjeta de crédito',
+};
+function labelOf(cat) {
+  return DISPLAY_LABELS[cat] || cat;
+}
+
+// Últimos montos (caché local — se actualiza al leer el Sheet)
 let lastAmounts = {
   "Mami":               1500,
-  "Tarjeta":            850,
   "Cuotas":             1605,
-  "Préstamo":           3243,
+  "Casa":               4750,
   "Internet":           1233.28,
   "Transporte":         3600,
   "SUPERMERCADO":       2500,
-  "Casa":               4750,
-  "Crediclick":         1643.43,
   "Ahorros":            27378,
+  "Tarjeta":            850,
+  "Préstamo":           3243,
+  "Crediclick":         1643.43,
   "Tarjeta de credito": 6002.3,
   "Dólares":            4.5,
   "Cuotas 2":           0,
@@ -60,40 +84,59 @@ let state = {
 };
 
 // ══════════════════════════════════════════════
-// PERIODO
+// PERIODO (sin errores de zona horaria UTC)
 // ══════════════════════════════════════════════
-function getCurrentPeriod() {
-  const now = new Date();
-  const day = now.getDate();
-  const y = now.getFullYear();
-  const m = now.getMonth();
-  if (day <= 15) {
-    return {
-      label: `${now.toLocaleString('es-DO',{month:'long'})} 1–15, ${y}`,
-      date: `${y}-${String(m+1).padStart(2,'0')}-15`
-    };
-  } else {
-    const lastDay = new Date(y, m+1, 0).getDate();
-    return {
-      label: `${now.toLocaleString('es-DO',{month:'long'})} 16–${lastDay}, ${y}`,
-      date: `${y}-${String(m+1).padStart(2,'0')}-${lastDay}`
-    };
-  }
+function formatPeriod(y, mZeroBased, day) {
+  const localDate = new Date(y, mZeroBased, day);
+  const monthName = localDate.toLocaleString('es-DO', { month: 'long' });
+  const lastDay = new Date(y, mZeroBased + 1, 0).getDate();
+  const label = day <= 15
+    ? `${monthName} 1–15, ${y}`
+    : `${monthName} 16–${lastDay}, ${y}`;
+  const targetDay = day <= 15 ? 15 : lastDay;
+  return {
+    label,
+    date: `${y}-${String(mZeroBased + 1).padStart(2, '0')}-${String(targetDay).padStart(2, '0')}`
+  };
 }
 
-function shiftPeriod(dir) {
-  const d = new Date(state.period.date);
-  if (dir === -1) d.setDate(d.getDate() - 16);
-  else d.setDate(d.getDate() + 16);
-  const day = d.getDate() <= 15 ? 15 : new Date(d.getFullYear(), d.getMonth()+1, 0).getDate();
-  d.setDate(day);
-  const y = d.getFullYear(), m = d.getMonth();
-  const monthName = d.toLocaleString('es-DO',{month:'long'});
-  const label = day === 15
-    ? `${monthName} 1–15, ${y}`
-    : `${monthName} 16–${day}, ${y}`;
-  state.period = { label, date: `${y}-${String(m+1).padStart(2,'0')}-${day}` };
-  loadPeriodFromSheet();
+function getCurrentPeriod() {
+  const now = new Date();
+  return formatPeriod(now.getFullYear(), now.getMonth(), now.getDate());
+}
+
+async function shiftPeriod(dir) {
+  const [y, m, d] = state.period.date.split('-').map(Number);
+  const mZero = m - 1;
+  let nextY = y, nextM = mZero, nextDay = d;
+
+  if (dir === 1) {
+    if (d <= 15) {
+      nextDay = new Date(y, mZero + 1, 0).getDate();
+    } else {
+      nextM = mZero + 1;
+      if (nextM > 11) { nextM = 0; nextY++; }
+      nextDay = 15;
+    }
+  } else {
+    if (d <= 15) {
+      nextM = mZero - 1;
+      if (nextM < 0) { nextM = 11; nextY--; }
+      nextDay = new Date(nextY, nextM + 1, 0).getDate();
+    } else {
+      nextDay = 15;
+    }
+  }
+
+  state.period = formatPeriod(nextY, nextM, nextDay);
+  await loadPeriodFromSheet();
+  renderApp();
+}
+
+async function goToToday() {
+  state.period = getCurrentPeriod();
+  await loadPeriodFromSheet();
+  renderApp();
 }
 
 // ══════════════════════════════════════════════
@@ -105,7 +148,7 @@ function gapiLoaded() {
       await gapi.client.init({ discoveryDocs: CONFIG.DISCOVERY_DOCS });
       state.gapiReady = true;
       checkReady();
-    } catch(e) {
+    } catch (e) {
       console.error('Error iniciando GAPI:', e);
       showToast('Error cargando Google API', 'error');
     }
@@ -113,7 +156,6 @@ function gapiLoaded() {
 }
 
 function gisLoaded() {
-  // Mostrar el botón de login ahora que la API cargó
   const apiLoading = document.getElementById('api-loading');
   const btnSignin = document.getElementById('btn-signin');
   if (apiLoading) apiLoading.style.display = 'none';
@@ -140,7 +182,6 @@ function checkReady() {
       gapi.client.setToken(JSON.parse(savedToken));
       onSignedIn();
     }
-    // Si no hay token guardado, el usuario ya ve la pantalla de auth (visible por defecto)
   }
 }
 
@@ -158,23 +199,19 @@ function signOut() {
   showAuth();
 }
 
-// ✅ CORREGIDO: showApp() + manejo seguro del nombre
 async function onSignedIn() {
   try {
     showLoading(true);
     sessionStorage.setItem('gapi_token', JSON.stringify(gapi.client.getToken()));
 
-    // Obtener info del usuario
     const resp = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
       headers: { Authorization: `Bearer ${gapi.client.getToken().access_token}` }
     });
-    const userInfo = await resp.json();
-    state.user = userInfo;
+    state.user = await resp.json();
 
     await loadLastAmountsFromSheet();
     await loadPeriodFromSheet();
 
-    // ✅ Primero mostrar la pantalla, luego renderizar
     showApp();
     renderApp();
 
@@ -187,6 +224,19 @@ async function onSignedIn() {
   } finally {
     showLoading(false);
   }
+}
+
+// ══════════════════════════════════════════════
+// GOOGLE SHEETS — HELPERS DE COLUMNAS Y FECHAS
+// ══════════════════════════════════════════════
+function parseSheetDate(raw) {
+  if (raw == null || raw === '') return '';
+  if (!isNaN(raw)) {
+    const utcDays = Math.floor(parseFloat(raw) - 25569);
+    const d = new Date(utcDays * 86400 * 1000);
+    return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`;
+  }
+  return String(raw).substring(0, 10);
 }
 
 // ══════════════════════════════════════════════
@@ -204,9 +254,10 @@ async function loadLastAmountsFromSheet() {
       EDITABLE_COLS.forEach(col => {
         const colIdx = SHEET_COLUMNS.indexOf(col);
         if (colIdx < 0) return;
-        const val = row[colIdx];
-        if (val && !isNaN(parseFloat(val)) && parseFloat(val) > 0) {
-          lastAmounts[col] = parseFloat(val);
+        const raw = row[colIdx];
+        const num = raw != null ? parseFloat(String(raw).replace(/,/g, '')) : NaN;
+        if (!isNaN(num) && num > 0) {
+          lastAmounts[col] = num;
         }
       });
     });
@@ -231,45 +282,34 @@ async function loadPeriodFromSheet() {
     });
     const rows = res.result.values || [];
     const targetDate = state.period.date;
+
     state.rows = [];
+    state.notas = '';
 
     rows.forEach((row, ri) => {
-      if (!row[0]) return;
-      let rowDate = '';
-      if (!isNaN(row[0])) {
-        const d = excelSerialToDate(parseFloat(row[0]));
-        rowDate = `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
-      } else {
-        rowDate = row[0].substring(0, 10);
-      }
-
+      const rowDate = parseSheetDate(row[0]);
       if (rowDate === targetDate) {
         EDITABLE_COLS.forEach(col => {
           const colIdx = SHEET_COLUMNS.indexOf(col);
-          const val = colIdx >= 0 ? parseFloat(row[colIdx]) : null;
-          if (val && val > 0) {
+          const raw = colIdx >= 0 ? row[colIdx] : null;
+          const val = raw != null ? parseFloat(String(raw).replace(/,/g, '')) : NaN;
+          if (!isNaN(val) && val > 0) {
             state.rows.push({ categoria: col, monto: val, estado: 'listo', sheetRow: ri + 2 });
           }
         });
         const notaIdx = SHEET_COLUMNS.indexOf('Notas');
         if (notaIdx >= 0 && row[notaIdx]) state.notas = row[notaIdx];
         const sueldoIdx = SHEET_COLUMNS.indexOf('Sueldo Quincenal');
-        if (sueldoIdx >= 0 && row[sueldoIdx]) state.sueldo = parseFloat(row[sueldoIdx]);
+        const sueldoVal = sueldoIdx >= 0 && row[sueldoIdx] ? parseFloat(String(row[sueldoIdx]).replace(/,/g, '')) : NaN;
+        if (!isNaN(sueldoVal) && sueldoVal > 0) state.sueldo = sueldoVal;
       }
     });
-
-    // ✅ No llamar renderApp() aquí — lo hace onSignedIn() después
   } catch (e) {
     console.error(e);
     showToast('Error al leer la hoja', 'error');
   } finally {
     showLoading(false);
   }
-}
-
-function excelSerialToDate(serial) {
-  const utc_days = Math.floor(serial - 25569);
-  return new Date(utc_days * 86400 * 1000);
 }
 
 // ══════════════════════════════════════════════
@@ -292,7 +332,7 @@ async function saveToSheet() {
       if (colIdx >= 0) rowData[colIdx] = r.monto || '';
     });
 
-    const total = state.rows.reduce((s, r) => s + (parseFloat(r.monto) || 0), 0);
+    const total = calcTotal();
     rowData[SHEET_COLUMNS.indexOf('Total Gastos')] = total;
     rowData[SHEET_COLUMNS.indexOf('Sueldo Quincenal')] = state.sueldo;
     rowData[SHEET_COLUMNS.indexOf('Restante')] = state.sueldo - total;
@@ -306,12 +346,7 @@ async function saveToSheet() {
     let targetRow = -1;
     colA.forEach((val, i) => {
       if (i === 0) return;
-      if (val === state.period.date) targetRow = i + 1;
-      if (!isNaN(val)) {
-        const d = excelSerialToDate(parseFloat(val));
-        const ds = `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
-        if (ds === state.period.date) targetRow = i + 1;
-      }
+      if (parseSheetDate(val) === state.period.date) targetRow = i + 1;
     });
 
     if (targetRow > 0) {
@@ -321,7 +356,7 @@ async function saveToSheet() {
         valueInputOption: 'USER_ENTERED',
         resource: { values: [rowData] },
       });
-      showToast('✅ Guardado — fila actualizada');
+      showToast('✅ Guardado — quincena actualizada');
     } else {
       await gapi.client.sheets.spreadsheets.values.append({
         spreadsheetId: CONFIG.SHEET_ID,
@@ -334,7 +369,6 @@ async function saveToSheet() {
     }
 
     await loadLastAmountsFromSheet();
-
   } catch (e) {
     console.error(e);
     if (e.status === 401) {
@@ -350,16 +384,30 @@ async function saveToSheet() {
 }
 
 // ══════════════════════════════════════════════
-// MANEJO DE FILAS
+// MANEJO DE FILAS Y PAGOS FIJOS
 // ══════════════════════════════════════════════
-function addRow(cat) {
+function addRow(cat, defaultStatus = '') {
   const categoria = cat || EDITABLE_COLS[0];
   const monto = lastAmounts[categoria] || '';
-  state.rows.push({ categoria, monto, estado: '' });
+  state.rows.push({ categoria, monto, estado: defaultStatus });
   renderApp();
   setTimeout(() => {
     document.getElementById('rows-list')?.lastElementChild?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-  }, 100);
+  }, 80);
+}
+
+function payFixed(cat) {
+  const existingIdx = state.rows.findIndex(r => r.categoria === cat);
+  if (existingIdx >= 0) {
+    state.rows[existingIdx].estado = 'listo';
+    if (!state.rows[existingIdx].monto && lastAmounts[cat]) {
+      state.rows[existingIdx].monto = lastAmounts[cat];
+    }
+    renderApp();
+  } else {
+    addRow(cat, 'listo');
+  }
+  showToast(`${labelOf(cat)} agregado como listo ✓`);
 }
 
 function removeRow(i) {
@@ -377,6 +425,16 @@ function updateRowField(i, field, value) {
   renderApp();
 }
 
+function onMontoInput(i, value) {
+  state.rows[i].monto = value;
+  updateSummaryUI();
+}
+
+function onSueldoInput(value) {
+  state.sueldo = parseFloat(value) || 0;
+  updateSummaryUI();
+}
+
 function applyLast(i) {
   const cat = state.rows[i].categoria;
   if (lastAmounts[cat]) { state.rows[i].monto = lastAmounts[cat]; renderApp(); }
@@ -392,7 +450,33 @@ function applyAllLasts() {
     if (!r.monto && lastAmounts[r.categoria]) state.rows[i].monto = lastAmounts[r.categoria];
   });
   renderApp();
-  showToast('Últimos montos aplicados');
+  showToast('Últimos montos aplicados ↩');
+}
+
+function calcTotal() {
+  return state.rows.reduce((s, r) => s + (parseFloat(r.monto) || 0), 0);
+}
+
+function updateSummaryUI() {
+  const total = calcTotal();
+  const rest = state.sueldo - total;
+  const pct = state.sueldo > 0 ? Math.min(100, (total / state.sueldo) * 100) : 0;
+
+  const restEl = document.getElementById('summary-restante');
+  const totalEl = document.getElementById('summary-total');
+  const fillEl = document.getElementById('summary-fill');
+  const pctEl = document.getElementById('summary-pct');
+
+  if (restEl) {
+    restEl.textContent = `RD$ ${fmt(rest)}`;
+    restEl.className = `hero-val ${rest >= 0 ? 'val-green' : 'val-red'}`;
+  }
+  if (totalEl) totalEl.textContent = `RD$ ${fmt(total)}`;
+  if (fillEl) {
+    fillEl.style.width = `${pct}%`;
+    fillEl.className = `progress-fill ${rest < 0 ? 'over' : ''}`;
+  }
+  if (pctEl) pctEl.textContent = `${Math.round(pct)}% usado`;
 }
 
 // ══════════════════════════════════════════════
@@ -402,91 +486,157 @@ function renderApp() {
   const app = document.getElementById('app-screen');
   if (!app || app.classList.contains('hidden')) return;
 
-  const total = state.rows.reduce((s, r) => s + (parseFloat(r.monto) || 0), 0);
+  const total = calcTotal();
   const rest = state.sueldo - total;
-  const pct = Math.min(100, (total / state.sueldo) * 100);
+  const pct = state.sueldo > 0 ? Math.min(100, (total / state.sueldo) * 100) : 0;
+  const isCurrentPeriod = state.period.date === getCurrentPeriod().date;
+
+  // Calcular estado de los 7 pagos fijos
+  const fixedStatus = FIXED_CATEGORIES.map(cat => {
+    const row = state.rows.find(r => r.categoria === cat);
+    const isDone = Boolean(row && row.estado === 'listo' && parseFloat(row.monto) > 0);
+    return { cat, row, isDone, last: lastAmounts[cat] };
+  });
+  const pendingCount = fixedStatus.filter(f => !f.isDone).length;
+  const doneCount = fixedStatus.length - pendingCount;
+
+  const fixedHTML = fixedStatus.map(f => `
+    <div class="fixed-card ${f.isDone ? 'is-done' : 'is-pending'}">
+      <div class="fixed-info">
+        <div class="fixed-name">${labelOf(f.cat)}</div>
+        <div class="fixed-last">Último: RD$ ${fmt(f.last)}</div>
+      </div>
+      ${f.isDone
+        ? `<span class="fixed-done-tag">✓ Listo</span>`
+        : `<button class="btn-pay-fixed" onclick="payFixed('${f.cat}')">+ Pagar</button>`
+      }
+    </div>
+  `).join('');
 
   const rowsHTML = state.rows.map((r, i) => {
     const last = lastAmounts[r.categoria];
+    const isFixed = FIXED_CATEGORIES.includes(r.categoria);
     return `
-    <div class="expense-row">
-      <div>
-        <select onchange="updateRowField(${i},'categoria',this.value)">
-          ${EDITABLE_COLS.map(c => `<option value="${c}" ${c === r.categoria ? 'selected' : ''}>${c}</option>`).join('')}
-        </select>
+    <div class="expense-row ${r.estado === 'listo' ? 'is-listo' : ''}">
+      <div class="row-main">
+        <div>
+          <select onchange="updateRowField(${i},'categoria',this.value)">
+            <optgroup label="Pagos fijos">
+              ${FIXED_CATEGORIES.map(c => `<option value="${c}" ${c === r.categoria ? 'selected' : ''}>${labelOf(c)}</option>`).join('')}
+            </optgroup>
+            <optgroup label="Variables">
+              ${VARIABLE_CATEGORIES.map(c => `<option value="${c}" ${c === r.categoria ? 'selected' : ''}>${labelOf(c)}</option>`).join('')}
+            </optgroup>
+          </select>
+        </div>
+        <div>
+          <input type="number" step="0.01" value="${r.monto}" placeholder="${last ? fmt(last) : '0.00'}"
+            oninput="onMontoInput(${i}, this.value)" />
+          ${last != null ? `<div class="last-hint" onclick="applyLast(${i})">↩ Último: ${fmt(last)}</div>` : ''}
+        </div>
+        <button class="btn-delete" title="Eliminar" onclick="removeRow(${i})">×</button>
       </div>
-      <div>
-        <input type="number" step="0.01" value="${r.monto}" placeholder="${last ? fmt(last) : '0.00'}"
-          oninput="state.rows[${i}].monto=this.value" />
-        ${last != null ? `<div class="last-hint" onclick="applyLast(${i})">↩ Último: ${fmt(last)}</div>` : ''}
-      </div>
-      <button class="btn-delete" onclick="removeRow(${i})">×</button>
-      <div class="row-status">
-        <button class="status-pill ${r.estado==='listo' ? 'active-listo' : ''}" onclick="setStatus(${i},'listo')">✓ Listo</button>
-        <button class="status-pill ${r.estado==='pendiente' ? 'active-pendiente' : ''}" onclick="setStatus(${i},'pendiente')">⏳ Pendiente</button>
+      <div class="row-footer">
+        <span class="row-tag">${isFixed ? '📌 Fijo' : '🔀 Variable'}</span>
+        <div class="row-status">
+          <button class="status-pill ${r.estado === 'listo' ? 'active-listo' : ''}" onclick="setStatus(${i},'listo')">✓ Listo</button>
+          <button class="status-pill ${r.estado === 'pendiente' ? 'active-pendiente' : ''}" onclick="setStatus(${i},'pendiente')">⏳ Pendiente</button>
+        </div>
       </div>
     </div>`;
   }).join('');
 
-  const quickHTML = EDITABLE_COLS.filter(c => lastAmounts[c]).map(c => `
+  const quickVarHTML = VARIABLE_CATEGORIES.filter(c => lastAmounts[c] != null).map(c => `
     <button class="quick-btn" onclick="addRow('${c}')">
-      <span class="qcat">${c}</span>
-      <span class="qamt">RD$ ${fmt(lastAmounts[c])}</span>
+      <span class="qcat">${labelOf(c)}</span>
+      <span class="qamt">${c === 'Dólares' ? 'USD' : 'RD$'} ${fmt(lastAmounts[c])}</span>
     </button>`).join('');
 
   app.innerHTML = `
+    <!-- Selector de quincena -->
     <div id="period-bar">
-      <button class="btn-period" onclick="shiftPeriod(-1)">◀</button>
-      <span id="period-label">${state.period.label}</span>
-      <button class="btn-period" onclick="shiftPeriod(1)">▶</button>
+      <button class="btn-period" onclick="shiftPeriod(-1)" title="Quincena anterior">◀</button>
+      <div class="period-center">
+        <span id="period-label">${state.period.label}</span>
+        ${!isCurrentPeriod ? `<button class="btn-today" onclick="goToToday()">Hoy</button>` : ''}
+      </div>
+      <button class="btn-period" onclick="shiftPeriod(1)" title="Quincena siguiente">▶</button>
     </div>
 
+    <!-- Resumen financiero -->
     <div id="summary-card">
-      <div class="summary-row">
-        <span class="summary-label">Sueldo quincenal</span>
-        <input type="number" value="${state.sueldo}"
-          style="background:transparent;border:none;text-align:right;font-size:14px;font-weight:700;font-family:monospace;color:var(--text);width:120px;"
-          oninput="state.sueldo=parseFloat(this.value)||0;renderApp()" />
+      <div class="summary-hero">
+        <div>
+          <div class="hero-label">Restante disponible</div>
+          <div id="summary-restante" class="hero-val ${rest >= 0 ? 'val-green' : 'val-red'}">RD$ ${fmt(rest)}</div>
+        </div>
+        <div style="text-align:right">
+          <span class="badge-count ${pendingCount === 0 ? 'done' : 'pending'}">
+            ${pendingCount === 0 ? '✓ Fijos completos' : `${pendingCount} fijos pendientes`}
+          </span>
+        </div>
       </div>
-      <div class="summary-row">
-        <span class="summary-label">Total gastos</span>
-        <span class="summary-val val-white">RD$ ${fmt(total)}</span>
+
+      <div class="summary-grid">
+        <div class="summary-stat">
+          <span class="stat-label">Sueldo quincenal</span>
+          <input class="sueldo-input" type="number" value="${state.sueldo}" oninput="onSueldoInput(this.value)" />
+        </div>
+        <div class="summary-stat">
+          <span class="stat-label">Total pagos</span>
+          <span id="summary-total" class="stat-val val-white">RD$ ${fmt(total)}</span>
+        </div>
       </div>
-      <div class="summary-row">
-        <span class="summary-label">Restante</span>
-        <span class="summary-val ${rest >= 0 ? 'val-green' : 'val-red'}">RD$ ${fmt(rest)}</span>
-      </div>
+
       <div class="progress-bar">
-        <div class="progress-fill ${rest < 0 ? 'over' : ''}" style="width:${pct}%"></div>
+        <div id="summary-fill" class="progress-fill ${rest < 0 ? 'over' : ''}" style="width:${pct}%"></div>
       </div>
       <div class="progress-labels">
         <span>RD$ 0</span>
-        <span>${Math.round(pct)}% usado</span>
+        <span id="summary-pct">${Math.round(pct)}% usado</span>
         <span>RD$ ${fmt(state.sueldo)}</span>
       </div>
     </div>
 
-    <div class="section-title">Gastos de esta quincena</div>
+    <!-- Listado de Pagos Fijos Pendientes -->
+    <div class="section-header">
+      <div class="section-title">📌 Pagos fijos pendientes</div>
+      <span class="badge-count ${pendingCount === 0 ? 'done' : 'pending'}">${doneCount}/${fixedStatus.length} listos</span>
+    </div>
+    <div id="fixed-list">${fixedHTML}</div>
+
+    <!-- Pagos recurrentes de la quincena -->
+    <div class="section-header">
+      <div class="section-title">💳 Pagos recurrentes</div>
+      <span class="badge-count">${state.rows.length} ítems</span>
+    </div>
     <div id="rows-list">
-      ${rowsHTML || '<div style="text-align:center;color:var(--muted);padding:24px 0;font-size:13px;">Sin gastos aún — agrega desde los accesos rápidos ↓</div>'}
+      ${rowsHTML || '<div style="text-align:center;color:var(--muted);padding:24px 12px;font-size:13px;background:var(--surface);border:1px dashed var(--border);border-radius:14px;">No hay pagos agregados en esta quincena.<br>Toca <strong>+ Pagar</strong> arriba en tus pagos fijos o <strong>+ Agregar</strong> abajo.</div>'}
     </div>
 
-    <div id="actions">
-      <button class="btn-primary" onclick="addRow()">+ Agregar gasto</button>
-      <button class="btn-secondary" onclick="applyAllLasts()">↩ Autocompletar</button>
-      <button class="btn-primary" onclick="saveToSheet()" ${state.saving ? 'disabled' : ''} style="background:var(--success)">
-        ${state.saving ? '⏳ Guardando…' : '💾 Guardar en Sheet'}
-      </button>
-    </div>
-
+    <!-- Otros pagos variables -->
     <div id="quick-add">
-      <h3>⚡ Accesos rápidos — clic para agregar con el último monto</h3>
-      <div id="quick-grid">${quickHTML}</div>
+      <div class="section-title" style="margin:0">🔀 Otros pagos (Variables)</div>
+      <div id="quick-grid">${quickVarHTML}</div>
     </div>
 
-    <div class="section-title" style="margin-top:4px">Notas</div>
+    <!-- Notas -->
+    <div class="section-header">
+      <div class="section-title">📝 Notas</div>
+    </div>
     <textarea id="notes-area" rows="2" placeholder="Ej: Tarjeta incluye 15 USD…"
       oninput="state.notas=this.value">${state.notas}</textarea>
+
+    <!-- Barra inferior fija -->
+    <div id="bottom-bar">
+      <div class="bottom-inner">
+        <button class="btn-primary" onclick="addRow()">+ Agregar</button>
+        <button class="btn-secondary" onclick="applyAllLasts()" title="Autocompletar vacíos">↩</button>
+        <button class="btn-primary btn-save" onclick="saveToSheet()" ${state.saving ? 'disabled' : ''}>
+          ${state.saving ? '⏳ Guardando…' : '💾 Guardar'}
+        </button>
+      </div>
+    </div>
   `;
 }
 
@@ -559,7 +709,6 @@ function showLoading(show) {
 // ══════════════════════════════════════════════
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {
-    // Ruta relativa para funcionar en subdirectorios (ej: /mis-gastos/)
     navigator.serviceWorker.register('./sw.js').then(reg => {
       console.log('SW registered:', reg.scope);
     }).catch(err => {
@@ -581,32 +730,20 @@ window.onload = () => {
     return;
   }
 
-  // Respaldo por si gapi o gis ya habían terminado de cargar
   if (typeof gapi !== 'undefined' && !state.gapiReady) gapiLoaded();
   if (typeof google !== 'undefined' && google.accounts?.oauth2 && !state.gisReady) gisLoaded();
 
-  // Si en 7 segundos las APIs de Google no cargan, mostrar aviso
   setTimeout(() => {
     if (!state.gisReady) {
       const apiLoading = document.getElementById('api-loading');
       if (apiLoading) {
         apiLoading.innerHTML = `
           ⚠️ Las APIs de Google no cargaron.<br>
-          <strong>Si usas Brave:</strong> haz clic en el 🦁 y desactiva Shields para este sitio, luego recarga.<br>
-          <strong>Recomendado:</strong> abre la app en <a href="#" onclick="location.reload()" style="color:var(--primary)">Chrome o Edge</a>.
+          <strong>Si usas Brave:</strong> desactiva Shields (🦁) para este sitio y recarga.
         `;
         apiLoading.style.color = 'var(--warning)';
-        apiLoading.style.lineHeight = '1.8';
-        apiLoading.style.maxWidth = '340px';
-        apiLoading.style.margin = '8px auto';
-
-        // Mostrar botón de login de todas formas como fallback
         const btn = document.getElementById('btn-signin');
-        if (btn) {
-          btn.style.display = 'flex';
-          btn.style.opacity = '0.5';
-          btn.title = 'Puede fallar si las APIs están bloqueadas';
-        }
+        if (btn) btn.style.display = 'flex';
       }
     }
   }, 7000);
