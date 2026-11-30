@@ -576,10 +576,34 @@ window.onload = () => {
   CONFIG.SHEET_ID = localStorage.getItem('sheet_id') || '';
   CONFIG.SHEET_NAME = localStorage.getItem('sheet_name') || 'Hoja 2';
 
-  // Si no hay configuración, mostrar pantalla de setup
   if (!CONFIG.CLIENT_ID || !CONFIG.SHEET_ID) {
     showSetup();
+    return;
   }
-  // Si hay configuración, auth-screen ya es visible por defecto en el HTML
-  // El botón de login se muestra cuando gisLoaded() se dispara
+
+  // Si en 7 segundos las APIs de Google no cargan, mostrar aviso
+  setTimeout(() => {
+    if (!state.gisReady) {
+      const apiLoading = document.getElementById('api-loading');
+      if (apiLoading) {
+        apiLoading.innerHTML = `
+          ⚠️ Las APIs de Google no cargaron.<br>
+          <strong>Si usas Brave:</strong> haz clic en el 🦁 y desactiva Shields para este sitio, luego recarga.<br>
+          <strong>Recomendado:</strong> abre la app en <a href="#" onclick="location.reload()" style="color:var(--primary)">Chrome o Edge</a>.
+        `;
+        apiLoading.style.color = 'var(--warning)';
+        apiLoading.style.lineHeight = '1.8';
+        apiLoading.style.maxWidth = '340px';
+        apiLoading.style.margin = '8px auto';
+
+        // Mostrar botón de login de todas formas como fallback
+        const btn = document.getElementById('btn-signin');
+        if (btn) {
+          btn.style.display = 'flex';
+          btn.style.opacity = '0.5';
+          btn.title = 'Puede fallar si las APIs están bloqueadas';
+        }
+      }
+    }
+  }, 7000);
 };
