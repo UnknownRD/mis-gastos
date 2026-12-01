@@ -408,18 +408,16 @@ async function onSignedIn() {
       }
       if (resp.ok) {
         state.user = await resp.json();
+        localStorage.setItem('last_user_profile', JSON.stringify(state.user));
       }
     } catch {
-      state.user = state.user || { given_name: 'Usuario' };
-    }
-
-    if (!CONFIG.SHEET_ID) {
-      showChooseSheet();
-      return;
+      const savedProf = localStorage.getItem('last_user_profile');
+      state.user = state.user || (savedProf ? JSON.parse(savedProf) : { given_name: 'Usuario' });
     }
 
     // Asignar Sheet y datos aislados según el usuario que inició sesión
-    const userEmail = (state.user?.email || '').toLowerCase();
+    const sheetKey = userKey('sheet_id');
+    const sheetNameKey = userKey('sheet_name');
     state.sheetRows = null;
     state.sheetHeaders = null;
     state.sheetGid = null;
@@ -432,16 +430,17 @@ async function onSignedIn() {
     state.sueldo = getDefaultSueldo();
 
     if (!isOwner()) {
-      let friendSheetId = localStorage.getItem(`sheet_id_${userEmail}`);
-      const friendSheetName = localStorage.getItem(`sheet_name_${userEmail}`);
+      let friendSheetId = localStorage.getItem(sheetKey);
+      const friendSheetName = localStorage.getItem(sheetNameKey);
       if (!friendSheetId) {
-        // Buscar automáticamente en su Google Drive si ya había creado "Mis Pagos Recurrentes" antes
-        friendSheetId = await findExistingAppSheetInDrive();
-        if (friendSheetId) {
-          localStorage.setItem(`sheet_id_${userEmail}`, friendSheetId);
-          localStorage.setItem(`sheet_name_${userEmail}`, 'Hoja 2');
+        // Buscar automáticamente en su Google Drive si ya había creado su hoja antes
+        const found = await findExistingAppSheetInDrive();
+        if (found.id) {
+          friendSheetId = found.id;
+          localStorage.setItem(sheetKey, friendSheetId);
+          localStorage.setItem(sheetNameKey, 'Hoja 2');
         } else {
-          showChooseSheet();
+          showChooseSheet(found.driveApiDisabled);
           return;
         }
       }
@@ -1414,14 +1413,17 @@ function showSetup() {
   document.getElementById('app-screen').classList.add('hidden');
 }
 
-function showChooseSheet() {
+function showChooseSheet(driveApiDisabled = false) {
   document.getElementById('auth-screen').classList.add('hidden');
   document.getElementById('setup-screen').classList.add('hidden');
   document.getElementById('app-screen').classList.add('hidden');
   document.getElementById('choose-sheet-screen')?.classList.remove('hidden');
   const label = document.getElementById('choose-sheet-user');
-  if (label && state.user?.email) {
-    label.textContent = `Sesión iniciada como ${state.user.email}`;
+  if (label) {
+    const emailTxt = state.user?.email ? `Sesión iniciada como ${state.user.email}` : 'Sesión iniciada';
+    label.innerHTML = driveApiDisabled
+      ? `${escapeHTML(emailTxt)}<br><span style="color:var(--warning)">💡 Tip: para detectar tu hoja automáticamente en otros dispositivos, activa "Google Drive API" en Google Cloud Console.</span>`
+      : escapeHTML(emailTxt);
   }
 }
 
@@ -1769,13 +1771,12 @@ async function createTemplateSheet() {
     if (!res.ok) throw new Error(data?.error?.message || 'No se pudo crear la hoja');
 
     const newId = data.spreadsheetId;
-    const userEmail = (state.user?.email || '').toLowerCase();
-    if (userEmail) {
-      localStorage.setItem(`sheet_id_${userEmail}`, newId);
-      localStorage.setItem(`sheet_name_${userEmail}`, 'Hoja 2');
-    } else {
+    if (isOwner()) {
       localStorage.setItem('sheet_id', newId);
       localStorage.setItem('sheet_name', 'Hoja 2');
+    } else {
+      localStorage.setItem(userKey('sheet_id'), newId);
+      localStorage.setItem(userKey('sheet_name'), 'Hoja 2');
     }
     CONFIG.SHEET_ID = newId;
     CONFIG.SHEET_NAME = 'Hoja 2';
@@ -1801,10 +1802,12 @@ async function connectExistingSheet() {
   const sname = (document.getElementById('choose-sheet-name')?.value || '').trim() || 'Hoja 2';
   if (!sid) { showToast('Pega el enlace o ID de tu hoja', 'error'); return; }
 
-  const userEmail = (state.user?.email || '').toLowerCase();
-  if (userEmail) {
-    localStorage.setItem(`sheet_id_${userEmail}`, sid);
-    localStorage.setItem(`sheet_name_${userEmail}`, sname);
+  if (isOwner()) {
+    localStorage.setItem('sheet_id', sid);
+    localStorage.setItem('sheet_name', sname);
+  } else {
+    localStorage.setItem(userKey('sheet_id'), sid);
+    localStorage.setItem(userKey('sheet_name'), sname);
   }
   CONFIG.SHEET_ID = sid;
   CONFIG.SHEET_NAME = sname;
