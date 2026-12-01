@@ -1,4 +1,4 @@
-const CACHE_NAME = 'mis-gastos-v39';
+const CACHE_NAME = 'mis-gastos-v41';
 const ASSETS = [
   './',
   './index.html',
@@ -25,24 +25,29 @@ self.addEventListener('activate', event => {
   self.clients.claim();
 });
 
-// Network-first para que siempre agarre las actualizaciones rápido, con fallback offline
+// Network-first solo para GET del mismo origen (deja pasar APIs externas sin interferir)
 self.addEventListener('fetch', event => {
+  if (event.request.method !== 'GET') return;
   const url = event.request.url;
-
-  if (url.includes('googleapis.com') || url.includes('accounts.google.com')) {
-    event.respondWith(fetch(event.request).catch(() => new Response('', { status: 503 })));
-    return;
-  }
+  if (!url.startsWith(self.location.origin)) return;
 
   event.respondWith(
     fetch(event.request)
       .then(response => {
-        if (response && response.ok && event.request.method === 'GET') {
+        if (response && response.ok) {
           const clone = response.clone();
           caches.open(CACHE_NAME).then(cache => cache.put(event.request, clone));
         }
         return response;
       })
-      .catch(() => caches.match(event.request).then(c => c || caches.match('./index.html')))
+      .catch(() =>
+        caches.match(event.request, { ignoreSearch: true }).then(cached => {
+          if (cached) return cached;
+          if (event.request.mode === 'navigate') {
+            return caches.match('./index.html');
+          }
+          return new Response('', { status: 503 });
+        })
+      )
   );
 });

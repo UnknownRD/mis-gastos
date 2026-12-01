@@ -1,11 +1,11 @@
 {
-  "name": "Mis Gastos Quincenales",
-  "short_name": "MisGastos",
-  "description": "Control de pagos y gastos quincenales con Google Sheets",
+  "name": "Pagos Recurrentes",
+  "short_name": "Pagos",
+  "description": "Control de pagos fijos y recurrentes quincenales con Google Sheets",
   "start_url": "./",
   "display": "standalone",
-  "background_color": "#0f172a",
-  "theme_color": "#6366f1",
+  "background_color": "#090d16",
+  "theme_color": "#090d16",
   "orientation": "portrait-primary",
   "lang": "es",
   "icons": [
@@ -25,9 +25,9 @@
   "categories": ["finance", "productivity"],
   "shortcuts": [
     {
-      "name": "Agregar gasto",
+      "name": "Agregar pago",
       "short_name": "Agregar",
-      "description": "Agregar nuevo gasto rápido",
+      "description": "Agregar nuevo pago rápido",
       "url": "./?action=add",
       "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }]
     }

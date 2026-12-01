@@ -758,30 +758,22 @@ async function saveToSheet() {
 
     // 1. Verificar si hay categorías nuevas que aún no tienen columna en la fila 1 del Sheet
     if (!state.colMap) await fetchAllSheetRows(true);
-    const headers = [...(state.sheetHeaders || SHEET_COLUMNS)];
-    let headersChanged = false;
-    state.rows.forEach(r => {
-      const n = normCol(r.categoria);
-      if (n && !(n in state.colMap)) {
-        const newIdx = headers.length;
-        headers.push(r.categoria);
-        state.colMap[n] = newIdx;
-        headersChanged = true;
-      }
-    });
-
-    if (headersChanged) {
-      state.sheetHeaders = headers;
-      const headerRange = `'${sheetEscaped}'!A1`;
-      await sheetsFetch(`/values/${encodeURIComponent(headerRange)}?valueInputOption=USER_ENTERED`, {
-        method: 'PUT',
-        body: JSON.stringify({ values: [headers] }),
-      });
+    for (const r of state.rows) {
+      if (r.categoria) await ensureColumnInSheet(r.categoria);
     }
 
+    const headers = [...(state.sheetHeaders || SHEET_COLUMNS)];
     const colCount = Math.max(headers.length, Object.keys(state.colMap || {}).length);
-    const rowData = new Array(colCount).fill('');
+    // Usar null por defecto para no sobrescribir fórmulas en columnas de sistema (ej: Conversion a pesos)
+    const rowData = new Array(colCount).fill(null);
     rowData[0] = state.period.date;
+
+    // Inicializar columnas editables en '' para limpiar las que se eliminaron de esta quincena
+    const allCats = getAllCategories();
+    allCats.forEach(cat => {
+      const idx = getColIdx(cat);
+      if (idx >= 0) rowData[idx] = '';
+    });
 
     const cellStatuses = {}; // colIdx -> 'listo' | 'pendiente'
     state.rows.forEach(r => {
@@ -821,14 +813,14 @@ async function saveToSheet() {
     } else {
       const appendRes = await sheetsFetch(`/values/${encodeURIComponent(colARange)}:append?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS`, {
         method: 'POST',
-        body: JSON.stringify({ values: [rowData] }),
+        body: JSON.stringify({ values: [rowData.map(v => v === null ? '' : v)] }),
       });
       const updatedRange = appendRes.result?.updates?.updatedRange || '';
       const rowMatch = updatedRange.match(/![A-Z]+(\d+)/);
       if (rowMatch) targetRow = parseInt(rowMatch[1], 10);
     }
 
-    // 2. Copiar formato de la fila anterior si es nueva, y aplicar color verde (listo) o amarillo (pendiente)
+    // 2. Copiar formato de la fila anterior si es nueva, aplicar verde/amarillo y limpiar color de celdas borradas
     if (targetRow > 0 && state.sheetGid != null) {
       const requests = [];
       if (targetRow > 2) {
@@ -852,11 +844,13 @@ async function saveToSheet() {
           },
         });
       }
-      Object.entries(cellStatuses).forEach(([cIdxStr, status]) => {
-        const cIdx = parseInt(cIdxStr, 10);
-        const bg = status === 'listo'
-          ? { red: 0.82, green: 0.96, blue: 0.87 }
-          : { red: 1.0, green: 0.94, blue: 0.76 };
+      allCats.forEach(cat => {
+        const cIdx = getColIdx(cat);
+        if (cIdx < 0) return;
+        const status = cellStatuses[cIdx];
+        const cellFmt = status
+          ? { backgroundColor: status === 'listo' ? { red: 0.82, green: 0.96, blue: 0.87 } : { red: 1.0, green: 0.94, blue: 0.76 } }
+          : {};
         requests.push({
           repeatCell: {
             range: {
@@ -866,7 +860,7 @@ async function saveToSheet() {
               startColumnIndex: cIdx,
               endColumnIndex: cIdx + 1,
             },
-            cell: { userEnteredFormat: { backgroundColor: bg } },
+            cell: { userEnteredFormat: cellFmt },
             fields: 'userEnteredFormat.backgroundColor',
           },
         });
@@ -900,6 +894,10 @@ async function saveToSheet() {
 // ══════════════════════════════════════════════
 function addRow(cat, defaultStatus = 'pendiente') {
   const allCats = getAllCategories();
+  if (!cat && allCats.length === 0) {
+    addCustomCategory();
+    return;
+  }
   const categoria = cat || allCats[0];
   const monto = lastAmounts[categoria] != null ? lastAmounts[categoria] : '';
   const estado = defaultStatus === 'listo' ? 'listo' : 'pendiente';
@@ -945,6 +943,22 @@ async function ensureColumnInSheet(colName) {
   headers.splice(insertIdx, 0, colName);
   state.sheetHeaders = headers;
   state.colMap = buildColMap(headers);
+
+  // Mantener alineadas las filas y colores en memoria con la nueva columna insertada
+  if (Array.isArray(state.sheetRows)) {
+    state.sheetRows.forEach(row => {
+      if (row.length > insertIdx) row.splice(insertIdx, 0, '');
+    });
+  }
+  if (state.sheetColors) {
+    const shifted = {};
+    Object.entries(state.sheetColors).forEach(([k, v]) => {
+      const [rStr, cStr] = k.split(':');
+      const cIdx = parseInt(cStr, 10);
+      shifted[`${rStr}:${cIdx >= insertIdx ? cIdx + 1 : cIdx}`] = v;
+    });
+    state.sheetColors = shifted;
+  }
 
   const headerRange = `'${sheetEscaped}'!A1`;
   await sheetsFetch(`/values/${encodeURIComponent(headerRange)}?valueInputOption=USER_ENTERED`, {
@@ -1417,6 +1431,12 @@ function showSetup() {
   document.getElementById('setup-screen').classList.remove('hidden');
   document.getElementById('choose-sheet-screen')?.classList.add('hidden');
   document.getElementById('app-screen').classList.add('hidden');
+  const sidEl = document.getElementById('input-sheet-id');
+  const snameEl = document.getElementById('input-sheet-name');
+  const cidEl = document.getElementById('input-client-id');
+  if (sidEl && !sidEl.value) sidEl.value = CONFIG.SHEET_ID || '';
+  if (snameEl && !snameEl.value) snameEl.value = CONFIG.SHEET_NAME || 'Hoja 2';
+  if (cidEl && !cidEl.value) cidEl.value = CONFIG.CLIENT_ID || '';
 }
 
 function showChooseSheet(driveApiDisabled = false) {
@@ -1943,6 +1963,14 @@ function escapeHTML(str) {
 function jsArg(str) {
   return escapeHTML(String(str).replace(/\\/g, '\\\\').replace(/'/g, "\\'"));
 }
+
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape') {
+    closeSheetModal();
+    closeColumnsModal();
+    closeFixedModal();
+  }
+});
 
 function fmt(n) {
   if (n == null || n === '' || isNaN(n)) return '—';

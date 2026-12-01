@@ -16,7 +16,7 @@
   <link rel="apple-touch-icon" href="icons/icon-192.png" />
 
   <title>Pagos Recurrentes</title>
-  <link rel="stylesheet" href="styles.css?v=39" />
+  <link rel="stylesheet" href="styles.css?v=41" />
 </head>
 <body>
 
@@ -77,9 +77,12 @@
     <input type="text" id="input-client-id" placeholder="123456789-abc...apps.googleusercontent.com" />
   </div>
 
-  <button class="btn-primary" style="width:100%" onclick="saveConfig()">
-    ✅ Guardar y continuar
-  </button>
+  <div style="display:flex;gap:8px">
+    <button class="btn-secondary" style="flex:1" onclick="showAuth()">← Volver</button>
+    <button class="btn-primary" style="flex:2" onclick="saveConfig()">
+      ✅ Guardar y continuar
+    </button>
+  </div>
 </div>
 
 <!-- ══════════════════════════════════════
@@ -108,7 +111,7 @@
     <button onclick="showSetup()" style="background:none;border:none;color:var(--muted);font-size:12px;cursor:pointer;text-decoration:underline">
       ⚙ Configurar Sheet / Client ID
     </button>
-    <div style="font-size:10px;color:var(--muted);opacity:0.6">v39</div>
+    <div style="font-size:10px;color:var(--muted);opacity:0.6">v41</div>
   </div>
 </div>
 
@@ -137,6 +140,12 @@
     <input type="text" id="choose-sheet-name" placeholder="Nombre de la pestaña (ej: Hoja 2)" value="Hoja 2" style="margin-top:8px" />
     <button class="btn-secondary" style="width:100%;margin-top:10px" onclick="connectExistingSheet()">
       🔗 Conectar esta hoja
+    </button>
+  </div>
+
+  <div style="text-align:center;margin-top:12px">
+    <button onclick="signOut()" style="background:none;border:none;color:var(--muted);font-size:12px;cursor:pointer;text-decoration:underline">
+      ← Cerrar sesión / Cambiar de cuenta Google
     </button>
   </div>
 </div>
@@ -181,7 +190,7 @@
       <button class="btn-secondary" style="padding:6px 10px;font-size:12px" onclick="closeColumnsModal()">✕ Cerrar</button>
     </div>
     <div class="sheet-modal-toolbar" style="display:flex;gap:8px">
-      <input id="new-col-name" type="text" placeholder="Nombre de nueva columna (ej: Agua, Gimnasio)…" />
+      <input id="new-col-name" type="text" placeholder="Nombre de nueva columna (ej: Agua, Gimnasio)…" onkeydown="if(event.key==='Enter')addColumnFromMenu()" />
       <button class="btn-primary" style="flex:0 0 auto;padding:8px 14px" onclick="addColumnFromMenu()">+ Agregar</button>
     </div>
     <div id="cols-modal-body" class="sheet-modal-body" style="padding:12px 16px"></div>
@@ -201,13 +210,13 @@
       <button class="btn-secondary" style="padding:6px 10px;font-size:12px" onclick="closeFixedModal()">✕ Listo</button>
     </div>
     <div class="sheet-modal-toolbar" style="display:flex;gap:8px">
-      <input id="new-fixed-name" type="text" placeholder="Nuevo pago fijo (ej: Luz, Agua, Casa)…" />
+      <input id="new-fixed-name" type="text" placeholder="Nuevo pago fijo (ej: Luz, Agua, Casa)…" onkeydown="if(event.key==='Enter')addFixedFromModal()" />
       <button class="btn-primary" style="flex:0 0 auto;padding:8px 14px" onclick="addFixedFromModal()">+ Agregar</button>
     </div>
     <div id="fixed-modal-body" class="sheet-modal-body" style="padding:12px 16px"></div>
   </div>
 </div>
 
-<script src="app.js?v=39"></script>
+<script src="app.js?v=41"></script>
 </body>
 </html>
