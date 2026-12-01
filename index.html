@@ -16,7 +16,7 @@
   <link rel="apple-touch-icon" href="icons/icon-192.png" />
 
   <title>Pagos Recurrentes</title>
-  <link rel="stylesheet" href="styles.css?v=35" />
+  <link rel="stylesheet" href="styles.css?v=36" />
 </head>
 <body>
 
@@ -108,7 +108,7 @@
     <button onclick="showSetup()" style="background:none;border:none;color:var(--muted);font-size:12px;cursor:pointer;text-decoration:underline">
       ⚙ Configurar Sheet / Client ID
     </button>
-    <div style="font-size:10px;color:var(--muted);opacity:0.6">v35</div>
+    <div style="font-size:10px;color:var(--muted);opacity:0.6">v36</div>
   </div>
 </div>
 
@@ -188,6 +188,26 @@
   </div>
 </div>
 
-<script src="app.js?v=35"></script>
+<!-- ══════════════════════════════════════
+     MODAL: Gestionar Pagos Fijos
+═══════════════════════════════════════ -->
+<div id="fixed-modal" class="sheet-modal hidden" onclick="if(event.target===this) closeFixedModal()">
+  <div class="sheet-modal-box" style="max-width:480px">
+    <div class="sheet-modal-head">
+      <div>
+        <h3>📌 Configurar pagos fijos</h3>
+        <p style="font-size:11px;color:var(--muted)">Elige cuáles son fijos o agrega uno nuevo</p>
+      </div>
+      <button class="btn-secondary" style="padding:6px 10px;font-size:12px" onclick="closeFixedModal()">✕ Listo</button>
+    </div>
+    <div class="sheet-modal-toolbar" style="display:flex;gap:8px">
+      <input id="new-fixed-name" type="text" placeholder="Nuevo pago fijo (ej: Luz, Agua, Casa)…" />
+      <button class="btn-primary" style="flex:0 0 auto;padding:8px 14px" onclick="addFixedFromModal()">+ Agregar</button>
+    </div>
+    <div id="fixed-modal-body" class="sheet-modal-body" style="padding:12px 16px"></div>
+  </div>
+</div>
+
+<script src="app.js?v=36"></script>
 </body>
 </html>

@@ -52,7 +52,7 @@ const SYSTEM_COLUMNS = new Set([
   'total gastos', 'sueldo quincenal', 'restante', 'notas', 'columna 12'
 ]);
 
-let customCategories = JSON.parse(localStorage.getItem('custom_categories') || '[]');
+let customCategories = [];
 
 function isOwner() {
   return (state.user?.email || '').toLowerCase() === OWNER_EMAIL;
@@ -61,6 +61,24 @@ function isOwner() {
 function userKey(base) {
   const email = (state.user?.email || '').toLowerCase();
   return email ? `${base}_${email}` : base;
+}
+
+function loadUserCustomCategories() {
+  const saved = localStorage.getItem(userKey('custom_categories'));
+  if (saved !== null) {
+    try { return JSON.parse(saved) || []; } catch { return []; }
+  }
+  if (isOwner()) {
+    const legacy = localStorage.getItem('custom_categories');
+    if (legacy) {
+      try { return JSON.parse(legacy) || []; } catch { return []; }
+    }
+  }
+  return [];
+}
+
+function saveUserCustomCategories() {
+  localStorage.setItem(userKey('custom_categories'), JSON.stringify(customCategories));
 }
 
 async function findExistingAppSheetInDrive() {
@@ -92,8 +110,15 @@ function fixDefaultSueldo() {
 }
 
 function getFixedCategories() {
-  if (isOwner()) return FIXED_CATEGORIES;
-  return JSON.parse(localStorage.getItem(userKey('fixed_cats')) || '[]');
+  const saved = localStorage.getItem(userKey('fixed_cats'));
+  if (saved !== null) {
+    try { return JSON.parse(saved) || []; } catch { return []; }
+  }
+  return isOwner() ? [...FIXED_CATEGORIES] : [];
+}
+
+function saveFixedCategories(list) {
+  localStorage.setItem(userKey('fixed_cats'), JSON.stringify(list));
 }
 
 function getVariableCategories() {
@@ -125,7 +150,7 @@ function labelOf(cat) {
 }
 
 // Últimos montos (caché local — se actualiza al leer el Sheet)
-let lastAmounts = {
+const OWNER_DEFAULT_LAST_AMOUNTS = {
   "Mami":               1500,
   "Cuotas":             1605,
   "Casa":               4750,
@@ -139,6 +164,7 @@ let lastAmounts = {
   "Tarjeta de credito": 6002.3,
   "Dólares":            4.5,
 };
+let lastAmounts = {};
 
 // ══════════════════════════════════════════════
 // ESTADO
@@ -351,6 +377,13 @@ function signOut() {
   state.user = null;
   state.rows = [];
   state.sheetRows = null;
+  state.sheetHeaders = null;
+  state.sheetGid = null;
+  state.sheetColors = null;
+  state.sheetError = null;
+  state.colMap = null;
+  customCategories = [];
+  lastAmounts = {};
   showAuth();
 }
 
@@ -387,12 +420,18 @@ async function onSignedIn() {
 
     // Asignar Sheet y datos aislados según el usuario que inició sesión
     const userEmail = (state.user?.email || '').toLowerCase();
-    if (!isOwner()) {
-      customCategories = JSON.parse(localStorage.getItem(userKey('custom_categories')) || '[]');
-      const cachedLast = localStorage.getItem(userKey('last_amounts'));
-      lastAmounts = cachedLast ? JSON.parse(cachedLast) : {};
-      state.sueldo = getDefaultSueldo();
+    state.sheetRows = null;
+    state.sheetHeaders = null;
+    state.sheetGid = null;
+    state.sheetColors = null;
+    state.sheetError = null;
+    state.colMap = null;
+    customCategories = loadUserCustomCategories();
+    const cachedLast = localStorage.getItem(userKey('last_amounts'));
+    lastAmounts = cachedLast ? JSON.parse(cachedLast) : (isOwner() ? { ...OWNER_DEFAULT_LAST_AMOUNTS } : {});
+    state.sueldo = getDefaultSueldo();
 
+    if (!isOwner()) {
       let friendSheetId = localStorage.getItem(`sheet_id_${userEmail}`);
       const friendSheetName = localStorage.getItem(`sheet_name_${userEmail}`);
       if (!friendSheetId) {
@@ -554,7 +593,7 @@ async function fetchAllSheetRows(force = false) {
       }
       if (!res) res = await tryRead(chosen);
       CONFIG.SHEET_NAME = chosen;
-      localStorage.setItem('sheet_name', chosen);
+      localStorage.setItem(userKey('sheet_name'), chosen);
       showToast(`Conectado a pestaña "${chosen}"`);
     } else {
       throw err;
@@ -575,9 +614,9 @@ async function fetchAllSheetRows(force = false) {
         customCategories.push(clean);
       }
     });
-    localStorage.setItem('custom_categories', JSON.stringify(customCategories));
+    saveUserCustomCategories();
   } else {
-    state.sheetHeaders = SHEET_COLUMNS;
+    state.sheetHeaders = isOwner() ? SHEET_COLUMNS : ['Fecha', 'Total Gastos', 'Sueldo Quincenal', 'Restante', 'Notas'];
     state.colMap = buildColMap(null);
     state.sheetRows = allValues;
   }
@@ -631,9 +670,9 @@ async function loadLastAmountsFromSheet() {
         }
       });
     });
-    localStorage.setItem('last_amounts', JSON.stringify(lastAmounts));
+    localStorage.setItem(userKey('last_amounts'), JSON.stringify(lastAmounts));
   } catch (e) {
-    const cached = localStorage.getItem('last_amounts');
+    const cached = localStorage.getItem(userKey('last_amounts'));
     if (cached) lastAmounts = JSON.parse(cached);
     console.warn('Error leyendo últimos montos:', e);
     if (e.status === 401) {
@@ -918,7 +957,7 @@ async function addCustomCategory(targetRowIdx = null) {
   const name = raw.trim();
   if (!getAllCategories().some(c => normCol(c) === normCol(name))) {
     customCategories.push(name);
-    localStorage.setItem('custom_categories', JSON.stringify(customCategories));
+    saveUserCustomCategories();
   }
   if (targetRowIdx !== null && state.rows[targetRowIdx]) {
     state.rows[targetRowIdx].categoria = name;
@@ -999,8 +1038,14 @@ function setStatus(i, status) {
 
 function applyAllLasts() {
   if (state.rows.length === 0) {
-    // Si la quincena está vacía, cargar los 7 pagos fijos con su último monto
-    FIXED_CATEGORIES.forEach(cat => {
+    const fixedCats = getFixedCategories();
+    if (fixedCats.length === 0) {
+      showToast('Primero configura tus pagos fijos 📌');
+      openFixedModal();
+      return;
+    }
+    // Si la quincena está vacía, cargar los pagos fijos con su último monto
+    fixedCats.forEach(cat => {
       state.rows.push({
         categoria: cat,
         monto: lastAmounts[cat] != null ? lastAmounts[cat] : '',
@@ -1082,7 +1127,7 @@ function renderApp() {
       </div>
       ${f.isDone
         ? `<span class="fixed-done-tag">✓ Listo</span>`
-        : `<button class="btn-pay-fixed" onclick="payFixed('${escapeHTML(f.cat)}')">+ Pagar</button>`
+        : `<button class="btn-pay-fixed" onclick="payFixed('${jsArg(f.cat)}')">+ Pagar</button>`
       }
     </div>
   `).join('');
@@ -1124,7 +1169,7 @@ function renderApp() {
   }).join('');
 
   const quickVarHTML = varCats.map(c => `
-    <button class="quick-btn" onclick="addRow('${escapeHTML(c)}')">
+    <button class="quick-btn" onclick="addRow('${jsArg(c)}')">
       <span class="qcat">${escapeHTML(labelOf(c))}</span>
       <span class="qamt">${lastAmounts[c] != null ? `${c === 'Dólares' ? 'USD' : 'RD$'} ${fmt(lastAmounts[c])}` : 'Sin monto previo'}</span>
     </button>`).join('') + `
@@ -1244,14 +1289,25 @@ function renderApp() {
       </div>
     </div>
 
-    ${fixedStatus.length > 0 ? `
     <!-- Listado de Pagos Fijos Pendientes -->
     <div class="section-header">
       <div class="section-title">📌 Pagos fijos pendientes</div>
-      <span class="badge-count ${pendingCount === 0 ? 'done' : 'pending'}">${doneCount}/${fixedStatus.length} listos</span>
+      <div style="display:flex;align-items:center;gap:6px">
+        ${fixedStatus.length > 0 ? `<span class="badge-count ${pendingCount === 0 ? 'done' : 'pending'}">${doneCount}/${fixedStatus.length} listos</span>` : ''}
+        <button type="button" onclick="openFixedModal()" style="background:var(--primary-soft);border:1px solid rgba(99,102,241,0.35);color:#a5b4fc;font-size:11px;font-weight:600;padding:3px 9px;border-radius:99px;cursor:pointer">
+          ${fixedStatus.length > 0 ? '⚙️ Editar fijos' : '+ Poner pagos fijos'}
+        </button>
+      </div>
     </div>
-    <div id="fixed-list">${fixedHTML}</div>
-    ` : ''}
+    ${fixedStatus.length > 0
+      ? `<div id="fixed-list">${fixedHTML}</div>`
+      : `<div style="text-align:center;color:var(--muted);padding:16px 12px;font-size:12px;background:var(--surface);border:1px dashed var(--border);border-radius:14px;margin-bottom:14px;">
+           No tienes pagos fijos configurados todavía.
+           <div style="margin-top:8px">
+             <button class="btn-primary" style="display:inline-flex;width:auto;padding:7px 14px;font-size:12px" onclick="openFixedModal()">📌 Poner pagos fijos</button>
+           </div>
+         </div>`
+    }
 
     <!-- Pagos recurrentes de la quincena -->
     <div class="section-header">
@@ -1559,7 +1615,7 @@ async function addColumnFromMenu() {
     showLoading(true);
     if (!getAllCategories().some(c => normCol(c) === normCol(name))) {
       customCategories.push(name);
-      localStorage.setItem('custom_categories', JSON.stringify(customCategories));
+      saveUserCustomCategories();
     }
     await ensureColumnInSheet(name);
     if (input) input.value = '';
@@ -1596,15 +1652,19 @@ async function renameSheetColumn(colIdx) {
     state.sheetHeaders = headers;
     state.colMap = buildColMap(headers);
 
-    // Actualizar referencias locales (customCategories, filas actuales, últimos montos)
+    // Actualizar referencias locales (customCategories, fixedCats, filas actuales, últimos montos)
     const oldNorm = normCol(oldName);
     customCategories = customCategories.map(c => normCol(c) === oldNorm ? newName : c);
-    if (!FIXED_CATEGORIES.some(c => normCol(c) === oldNorm) &&
-        !VARIABLE_CATEGORIES.some(c => normCol(c) === oldNorm) &&
+    if (!getFixedCategories().some(c => normCol(c) === oldNorm) &&
         !customCategories.some(c => normCol(c) === normCol(newName))) {
       customCategories.push(newName);
     }
-    localStorage.setItem('custom_categories', JSON.stringify(customCategories));
+    saveUserCustomCategories();
+
+    const fixedList = getFixedCategories();
+    if (fixedList.some(c => normCol(c) === oldNorm)) {
+      saveFixedCategories(fixedList.map(c => normCol(c) === oldNorm ? newName : c));
+    }
 
     state.rows.forEach(r => {
       if (normCol(r.categoria) === oldNorm) r.categoria = newName;
@@ -1612,7 +1672,7 @@ async function renameSheetColumn(colIdx) {
     if (lastAmounts[oldName] != null) {
       lastAmounts[newName] = lastAmounts[oldName];
       delete lastAmounts[oldName];
-      localStorage.setItem('last_amounts', JSON.stringify(lastAmounts));
+      localStorage.setItem(userKey('last_amounts'), JSON.stringify(lastAmounts));
     }
 
     renderColumnsModal();
@@ -1652,12 +1712,15 @@ async function deleteSheetColumn(colIdx, fromColsModal = false) {
       }),
     });
 
-    // Limpiar de categorías personalizadas, filas actuales y últimos montos
+    // Limpiar de categorías personalizadas, fijas, filas actuales y últimos montos
     const n = normCol(colName);
     customCategories = customCategories.filter(c => normCol(c) !== n);
-    localStorage.setItem('custom_categories', JSON.stringify(customCategories));
+    saveUserCustomCategories();
+    const fixedFiltered = getFixedCategories().filter(c => normCol(c) !== n);
+    saveFixedCategories(fixedFiltered);
     state.rows = state.rows.filter(r => normCol(r.categoria) !== n);
     delete lastAmounts[colName];
+    localStorage.setItem(userKey('last_amounts'), JSON.stringify(lastAmounts));
 
     await fetchAllSheetRows(true);
     if (fromColsModal) renderColumnsModal();
@@ -1770,12 +1833,106 @@ function saveConfig() {
 // ══════════════════════════════════════════════
 // HELPERS
 // ══════════════════════════════════════════════
+// ══════════════════════════════════════════════
+// MODAL CONFIGURAR PAGOS FIJOS
+// ══════════════════════════════════════════════
+async function openFixedModal() {
+  const modal = document.getElementById('fixed-modal');
+  if (!modal) return;
+  modal.classList.remove('hidden');
+  if (!state.sheetHeaders) {
+    try {
+      showLoading(true);
+      await fetchAllSheetRows(true);
+    } finally {
+      showLoading(false);
+    }
+  }
+  renderFixedModal();
+}
+
+function closeFixedModal() {
+  document.getElementById('fixed-modal')?.classList.add('hidden');
+}
+
+function renderFixedModal() {
+  const body = document.getElementById('fixed-modal-body');
+  if (!body) return;
+
+  const fixedSet = new Set(getFixedCategories().map(normCol));
+  const allCats = getAllCategories();
+
+  if (allCats.length === 0) {
+    body.innerHTML = '<div style="text-align:center;color:var(--muted);padding:20px;font-size:13px">Escribe arriba el nombre de tu primer pago fijo (ej: Casa, Internet, Luz) y toca <strong>+ Agregar</strong>.</div>';
+    return;
+  }
+
+  body.innerHTML = allCats.map(cat => {
+    const isFixed = fixedSet.has(normCol(cat));
+    return `
+      <div class="col-mgr-row" style="justify-content:space-between">
+        <div>
+          <div style="font-size:13px;font-weight:600">${escapeHTML(labelOf(cat))}</div>
+          <div style="font-size:11px;color:var(--muted)">${lastAmounts[cat] != null ? `Último: RD$ ${fmt(lastAmounts[cat])}` : 'Sin monto previo'}</div>
+        </div>
+        <button type="button" onclick="toggleFixedCategory('${jsArg(cat)}')"
+          class="status-pill ${isFixed ? 'active-listo' : ''}" style="padding:6px 12px">
+          ${isFixed ? '📌 Fijo ✓' : 'Marcar fijo'}
+        </button>
+      </div>
+    `;
+  }).join('');
+}
+
+function toggleFixedCategory(cat) {
+  const list = getFixedCategories();
+  const n = normCol(cat);
+  const exists = list.some(c => normCol(c) === n);
+  const next = exists ? list.filter(c => normCol(c) !== n) : [...list, cat];
+  saveFixedCategories(next);
+  renderFixedModal();
+  renderApp();
+}
+
+async function addFixedFromModal() {
+  const input = document.getElementById('new-fixed-name');
+  const name = (input?.value || '').trim();
+  if (!name) { showToast('Escribe un nombre para el pago fijo', 'error'); return; }
+
+  try {
+    showLoading(true);
+    if (!getAllCategories().some(c => normCol(c) === normCol(name))) {
+      customCategories.push(name);
+      saveUserCustomCategories();
+    }
+    const list = getFixedCategories();
+    if (!list.some(c => normCol(c) === normCol(name))) {
+      list.push(name);
+      saveFixedCategories(list);
+    }
+    await ensureColumnInSheet(name);
+    if (input) input.value = '';
+    renderFixedModal();
+    renderApp();
+    showToast(`Pago fijo "${name}" agregado 📌`);
+  } catch (e) {
+    console.error(e);
+    showToast(e?.result?.error?.message || 'Error al agregar pago fijo', 'error');
+  } finally {
+    showLoading(false);
+  }
+}
+
 function escapeHTML(str) {
   return String(str)
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;');
+}
+
+function jsArg(str) {
+  return escapeHTML(String(str).replace(/\\/g, '\\\\').replace(/'/g, "\\'"));
 }
 
 function fmt(n) {
