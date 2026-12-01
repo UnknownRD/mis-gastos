@@ -16,7 +16,7 @@
   <link rel="apple-touch-icon" href="icons/icon-192.png" />
 
   <title>Pagos Recurrentes</title>
-  <link rel="stylesheet" href="styles.css?v=30" />
+  <link rel="stylesheet" href="styles.css?v=31" />
 </head>
 <body>
 
@@ -108,7 +108,36 @@
     <button onclick="showSetup()" style="background:none;border:none;color:var(--muted);font-size:12px;cursor:pointer;text-decoration:underline">
       ⚙ Configurar Sheet / Client ID
     </button>
-    <div style="font-size:10px;color:var(--muted);opacity:0.6">v30</div>
+    <div style="font-size:10px;color:var(--muted);opacity:0.6">v31</div>
+  </div>
+</div>
+
+<!-- ══════════════════════════════════════
+     PANTALLA 2B: Elegir o Crear Hoja (para nuevos usuarios)
+═══════════════════════════════════════ -->
+<div id="choose-sheet-screen" class="hidden" style="padding:20px 16px 40px;max-width:520px;margin:0 auto">
+  <div style="text-align:center;padding:16px 0 20px">
+    <div style="font-size:44px">📊</div>
+    <h2 style="font-size:18px;font-weight:700;margin-top:8px">Conecta tu Hoja de Cálculo</h2>
+    <p id="choose-sheet-user" style="color:var(--muted);font-size:12px;margin-top:4px"></p>
+  </div>
+
+  <div class="setup-card">
+    <h3>✨ Opción 1: Crear hoja nueva automáticamente</h3>
+    <p>Crea una hoja de cálculo nueva en <strong>tu Google Drive</strong> lista con todas las columnas base (Mami, Casa, Internet, Transporte, Supermercado, Ahorros, Tarjeta, etc.).</p>
+    <button class="btn-primary" style="width:100%;margin-top:12px" onclick="createTemplateSheet()">
+      ✨ Crear mi hoja nueva ahora
+    </button>
+  </div>
+
+  <div class="setup-card">
+    <h3>🔗 Opción 2: Conectar una hoja que ya tienes</h3>
+    <p>Pega el enlace o el ID de tu Google Sheet existente:</p>
+    <input type="text" id="choose-sheet-id" placeholder="https://docs.google.com/spreadsheets/d/..." />
+    <input type="text" id="choose-sheet-name" placeholder="Nombre de la pestaña (ej: Hoja 2)" value="Hoja 2" style="margin-top:8px" />
+    <button class="btn-secondary" style="width:100%;margin-top:10px" onclick="connectExistingSheet()">
+      🔗 Conectar esta hoja
+    </button>
   </div>
 </div>
 
@@ -159,6 +188,6 @@
   </div>
 </div>
 
-<script src="app.js?v=30"></script>
+<script src="app.js?v=31"></script>
 </body>
 </html>
