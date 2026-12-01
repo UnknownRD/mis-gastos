@@ -63,7 +63,21 @@ function userKey(base) {
   return email ? `${base}_${email}` : base;
 }
 
-function getDefaultSueldo() {
+async function findExistingAppSheetInDrive() {
+  const token = getAccessToken();
+  if (!token) return null;
+  try {
+    const q = encodeURIComponent("name='Mis Pagos Recurrentes' and mimeType='application/vnd.google-apps.spreadsheet' and trashed=false");
+    const res = await fetch(`https://www.googleapis.com/drive/v3/files?q=${q}&fields=files(id,name)&orderBy=modifiedTime desc`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    return data.files?.[0]?.id || null;
+  } catch {
+    return null;
+  }
+}
   const saved = localStorage.getItem(userKey('default_sueldo'));
   if (saved !== null && !isNaN(parseFloat(saved))) return parseFloat(saved);
   return isOwner() ? DEFAULT_SUELDO : 0;
@@ -377,11 +391,18 @@ async function onSignedIn() {
       lastAmounts = cachedLast ? JSON.parse(cachedLast) : {};
       state.sueldo = getDefaultSueldo();
 
-      const friendSheetId = localStorage.getItem(`sheet_id_${userEmail}`);
+      let friendSheetId = localStorage.getItem(`sheet_id_${userEmail}`);
       const friendSheetName = localStorage.getItem(`sheet_name_${userEmail}`);
       if (!friendSheetId) {
-        showChooseSheet();
-        return;
+        // Buscar automáticamente en su Google Drive si ya había creado "Mis Pagos Recurrentes" antes
+        friendSheetId = await findExistingAppSheetInDrive();
+        if (friendSheetId) {
+          localStorage.setItem(`sheet_id_${userEmail}`, friendSheetId);
+          localStorage.setItem(`sheet_name_${userEmail}`, 'Hoja 2');
+        } else {
+          showChooseSheet();
+          return;
+        }
       }
       CONFIG.SHEET_ID = friendSheetId;
       CONFIG.SHEET_NAME = friendSheetName || 'Hoja 2';
