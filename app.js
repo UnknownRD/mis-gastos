@@ -1616,6 +1616,7 @@ async function createTemplateSheet() {
 
   try {
     showLoading(true);
+    const cleanTemplateCols = ['Fecha', 'Total Gastos', 'Sueldo Quincenal', 'Restante', 'Notas'];
     const res = await fetch('https://sheets.googleapis.com/v4/spreadsheets', {
       method: 'POST',
       headers: {
@@ -1630,7 +1631,7 @@ async function createTemplateSheet() {
             startRow: 0,
             startColumn: 0,
             rowData: [{
-              values: SHEET_COLUMNS.map(col => ({
+              values: cleanTemplateCols.map(col => ({
                 userEnteredValue: { stringValue: col },
                 userEnteredFormat: { textFormat: { bold: true } },
               })),
