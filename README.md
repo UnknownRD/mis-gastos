@@ -128,8 +128,9 @@ En accesos posteriores, la aplicación recuerda tu hoja automáticamente. Si ini
 
 ## Arquitectura técnica y despliegue propio
 
-- **Frontend estático:** HTML5, CSS3 responsive y JavaScript puro (sin frameworks ni backend).
+- **Frontend estático:** React 18 (`htm` + Hooks, sin paso de compilación ni dependencias de CDN externas), HTML5 y CSS3 responsive.
 - **Autenticación:** flujo implícito OAuth 2.0 en la misma ventana con alcances `spreadsheets` y `drive.file`.
+- **Análisis y exportación:** gráficos SVG interactivos de distribución por categoría y tendencia quincenal, cambio de tema claro/oscuro y exportación a WhatsApp o CSV.
 - **Almacenamiento remoto:** Google Sheets API v4 (`values.get` con `UNFORMATTED_VALUE`, `values.update`, `values.append`, `spreadsheets.create` y `spreadsheets.batchUpdate`).
 
 ### Despliegue de una copia propia
@@ -145,11 +146,13 @@ En accesos posteriores, la aplicación recuerda tu hoja automáticamente. Si ini
 
 ```text
 mis-gastos-pwa/
-├── index.html          # Estructura principal, pantallas y modales
-├── app.js              # Lógica de negocio, OAuth 2.0 y Google Sheets API
-├── styles.css          # Estilos responsive (escritorio y móvil)
+├── index.html          # Contenedor principal y carga de módulos
+├── sheets.js           # Core de OAuth 2.0, Google Drive y Google Sheets API v4
+├── app.js              # Aplicación React 18 (pestañas, gráficos, modales y UI)
+├── styles.css          # Estilos responsive, tema claro/oscuro y animaciones
 ├── sw.js               # Service Worker (network-first con respaldo offline)
 ├── manifest.json       # Configuración PWA
+├── vendor/             # React 18, ReactDOM 18 y htm empaquetados localmente
 ├── icons/
 │   ├── icon-192.png
 │   └── icon-512.png

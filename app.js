@@ -1,2081 +1,1733 @@
 /* =====================================================
-   app.js — Pagos Recurrentes PWA
-   Google Sheets API + OAuth2 (sin backend)
+   app.js — Pagos Recurrentes PWA (React 18 + htm)
    ===================================================== */
 
-const OWNER_EMAIL = 'joanmanuelromerorodriguez@gmail.com';
+const { useState, useEffect, useMemo, useRef, useCallback } = React;
+const html = htm.bind(React.createElement);
+const SC = window.SheetsCore;
 
-const DEFAULT_CONFIG = {
-  CLIENT_ID: '714632235200-3skrmr14gku2bb7i18sc4ii4gtg847h4.apps.googleusercontent.com',
-  SHEET_ID: '1KjtGgBPkZLvTqou4dchj0VLxOUr14XQy7U4a_FjCBYY',
-  SHEET_NAME: 'Hoja 2',
-};
-
-const CONFIG = {
-  CLIENT_ID: localStorage.getItem('gcp_client_id') || DEFAULT_CONFIG.CLIENT_ID,
-  SHEET_ID: localStorage.getItem('sheet_id') || DEFAULT_CONFIG.SHEET_ID,
-  SHEET_NAME: localStorage.getItem('sheet_name') || DEFAULT_CONFIG.SHEET_NAME,
-  SCOPES: 'https://www.googleapis.com/auth/spreadsheets https://www.googleapis.com/auth/drive.file',
-  DISCOVERY_DOCS: ['https://sheets.googleapis.com/$discovery/rest?version=v4'],
-};
-
-const SHEET_COLUMNS = [
-  'Fecha', 'Mami', 'Tarjeta', 'Cuotas', 'Préstamo', 'Casa',
-  'Dólares', 'Conversion a pesos', 'Conversion de dolares a pesos',
-  'Internet', 'Transporte', 'SUPERMERCADO', 'Ahorros',
-  'Crediclick', 'Columna 12', 'Tarjeta de credito',
-  'Total Gastos', 'Sueldo Quincenal', 'Restante', 'Notas'
-];
-
-// Pagos FIJOS recurrentes (se muestran en la lista de pendientes)
-const FIXED_CATEGORIES = [
-  'Mami',
-  'Cuotas',
-  'Casa',
-  'Internet',
-  'Transporte',
-  'SUPERMERCADO',
-  'Ahorros',
-];
-
-// Pagos VARIABLES / no fijos
-const VARIABLE_CATEGORIES = [
-  'Tarjeta',
-  'Préstamo',
-  'Crediclick',
-  'Tarjeta de credito',
-  'Dólares',
-];
-
-const SYSTEM_COLUMNS = new Set([
-  'fecha', 'conversion a pesos', 'conversion de dolares a pesos',
-  'total gastos', 'sueldo quincenal', 'restante', 'notas', 'columna 12'
-]);
-
-let customCategories = [];
-
-function isOwner() {
-  return (state.user?.email || '').toLowerCase() === OWNER_EMAIL;
-}
-
-function userKey(base) {
-  const email = (state.user?.email || '').toLowerCase();
-  return `${base}_${email || 'guest'}`;
-}
-
-function loadUserCustomCategories() {
-  const saved = localStorage.getItem(userKey('custom_categories'));
-  if (saved !== null) {
-    try { return JSON.parse(saved) || []; } catch { return []; }
-  }
-  if (isOwner()) {
-    const legacy = localStorage.getItem('custom_categories');
-    if (legacy) {
-      try { return JSON.parse(legacy) || []; } catch { return []; }
-    }
-  }
-  return [];
-}
-
-function saveUserCustomCategories() {
-  localStorage.setItem(userKey('custom_categories'), JSON.stringify(customCategories));
-}
-
-async function findExistingAppSheetInDrive() {
-  const token = getAccessToken();
-  if (!token) return { id: null, driveApiDisabled: false };
-  try {
-    // Con scope drive.file, Google solo lista hojas creadas o abiertas por esta app (aunque le hayan cambiado el nombre)
-    const q = encodeURIComponent("mimeType='application/vnd.google-apps.spreadsheet' and trashed=false");
-    const res = await fetch(`https://www.googleapis.com/drive/v3/files?q=${q}&fields=files(id,name)&orderBy=modifiedTime desc&pageSize=10`, {
-      headers: { Authorization: `Bearer ${token}` },
-    });
-    if (res.status === 403) {
-      return { id: null, driveApiDisabled: true };
-    }
-    if (!res.ok) return { id: null, driveApiDisabled: false };
-    const data = await res.json();
-    const files = data.files || [];
-    const exact = files.find(f => f.name === 'Mis Pagos Recurrentes') || files[0];
-    return { id: exact?.id || null, name: exact?.name || null, driveApiDisabled: false };
-  } catch {
-    return { id: null, driveApiDisabled: false };
-  }
-}
-
-function getDefaultSueldo() {
-  const saved = localStorage.getItem(userKey('default_sueldo'));
-  if (saved !== null && !isNaN(parseFloat(saved))) return parseFloat(saved);
-  return isOwner() ? DEFAULT_SUELDO : 0;
-}
-
-function fixDefaultSueldo() {
-  const val = parseFloat(state.sueldo) || 0;
-  localStorage.setItem(userKey('default_sueldo'), String(val));
-  renderApp();
-  showToast(`Sueldo quincenal fijado en RD$ ${fmt(val)} 📌`);
-}
-
-function dismissOnboarding() {
-  localStorage.setItem(userKey('hide_onboarding'), '1');
-  renderApp();
-}
-
-function getFixedCategories() {
-  const saved = localStorage.getItem(userKey('fixed_cats'));
-  if (saved !== null) {
-    try { return JSON.parse(saved) || []; } catch { return []; }
-  }
-  return isOwner() ? [...FIXED_CATEGORIES] : [];
-}
-
-function saveFixedCategories(list) {
-  localStorage.setItem(userKey('fixed_cats'), JSON.stringify(list));
-}
-
-function getVariableCategories() {
-  const fixedList = getFixedCategories();
-  const seen = new Set(fixedList.map(normCol));
-  const list = [];
-  const baseVars = isOwner() ? VARIABLE_CATEGORIES : [];
-  [...baseVars, ...customCategories].forEach(c => {
-    const n = normCol(c);
-    if (n && !seen.has(n)) {
-      seen.add(n);
-      list.push(c);
-    }
+// ── Servicio Worker ──────────────────────────────────────────────
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('./sw.js').catch(err => console.warn('SW:', err));
   });
-  return list;
 }
 
-function getAllCategories() {
-  return [...getFixedCategories(), ...getVariableCategories()];
+// ── Iconos SVG reutilizables ─────────────────────────────────────
+function GoogleIcon() {
+  return html`
+    <svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true">
+      <path fill="#FFC107" d="M43.611 20.083H42V20H24v8h11.303c-1.649 4.657-6.08 8-11.303 8-6.627 0-12-5.373-12-12s5.373-12 12-12c3.059 0 5.842 1.154 7.961 3.039l5.657-5.657C34.046 6.053 29.268 4 24 4 12.955 4 4 12.955 4 24s8.955 20 20 20 20-8.955 20-20c0-1.341-.138-2.65-.389-3.917z"/>
+      <path fill="#FF3D00" d="M6.306 14.691l6.571 4.819C14.655 15.108 18.961 12 24 12c3.059 0 5.842 1.154 7.961 3.039l5.657-5.657C34.046 6.053 29.268 4 24 4 16.318 4 9.656 8.337 6.306 14.691z"/>
+      <path fill="#4CAF50" d="M24 44c5.166 0 9.86-1.977 13.409-5.192l-6.19-5.238A11.91 11.91 0 0124 36c-5.202 0-9.619-3.317-11.283-7.946l-6.522 5.025C9.505 39.556 16.227 44 24 44z"/>
+      <path fill="#1976D2" d="M43.611 20.083H42V20H24v8h11.303a12.04 12.04 0 01-4.087 5.571l.003-.002 6.19 5.238C36.971 39.205 44 34 44 24c0-1.341-.138-2.65-.389-3.917z"/>
+    </svg>
+  `;
 }
 
-// Etiquetas amigables para mostrar en UI
-const DISPLAY_LABELS = {
-  'SUPERMERCADO': 'Supermercado',
-  'Tarjeta de credito': 'Tarjeta de crédito',
-};
-function labelOf(cat) {
-  return DISPLAY_LABELS[cat] || cat;
+function GitHubIcon() {
+  return html`
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+      <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z"/>
+    </svg>
+  `;
 }
 
-// Últimos montos (caché local — se actualiza al leer el Sheet)
-const OWNER_DEFAULT_LAST_AMOUNTS = {
-  "Mami":               1500,
-  "Cuotas":             1605,
-  "Casa":               4750,
-  "Internet":           1233.28,
-  "Transporte":         3600,
-  "SUPERMERCADO":       2500,
-  "Ahorros":            27378,
-  "Tarjeta":            850,
-  "Préstamo":           3243,
-  "Crediclick":         1643.43,
-  "Tarjeta de credito": 6002.3,
-  "Dólares":            4.5,
-};
-let lastAmounts = {};
+// ── Componente Principal App ─────────────────────────────────────
+function App() {
+  const [theme, setTheme] = useState(() => localStorage.getItem('app_theme') || 'dark');
+  const [screen, setScreen] = useState('auth'); // 'auth' | 'setup' | 'choose' | 'app'
+  const [activeTab, setActiveTab] = useState('pagos'); // 'pagos' | 'analisis' | 'historico'
+  const [loading, setLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [toast, setToast] = useState({ show: false, msg: '', type: 'success' });
+  const toastTimerRef = useRef(null);
 
-// ══════════════════════════════════════════════
-// ESTADO
-// ══════════════════════════════════════════════
-const DEFAULT_SUELDO = 25523;
-
-let state = {
-  user: null,
-  tokenClient: null,
-  gapiReady: false,
-  gisReady: false,
-  sheetRows: null,   // caché en memoria de todas las filas del Sheet (sin header)
-  sheetHeaders: null,
-  sheetGid: null,    // sheetId numérico de la pestaña para aplicar colores
-  sheetColors: null, // mapa "rowIdx:colIdx" -> 'listo' | 'pendiente'
-  sheetError: null,  // último error de sincronización para mostrarlo claro en pantalla
-  colMap: null,      // mapa dinámico columna -> índice basado en fila 1
-  rows: [],
-  sueldo: DEFAULT_SUELDO,
-  notas: '',
-  period: getCurrentPeriod(),
-  saving: false,
-};
-
-// ══════════════════════════════════════════════
-// PERIODO (sin errores de zona horaria UTC)
-// ══════════════════════════════════════════════
-function formatPeriod(y, mZeroBased, day) {
-  const localDate = new Date(y, mZeroBased, day);
-  const rawMonth = localDate.toLocaleString('es-DO', { month: 'long' });
-  const monthName = rawMonth.charAt(0).toUpperCase() + rawMonth.slice(1);
-  const lastDay = new Date(y, mZeroBased + 1, 0).getDate();
-  const targetDay = day <= 15 ? 15 : lastDay;
-  const label = `${targetDay} de ${monthName}, ${y}`;
-  return {
-    label,
-    date: `${y}-${String(mZeroBased + 1).padStart(2, '0')}-${String(targetDay).padStart(2, '0')}`
-  };
-}
-
-function getCurrentPeriod() {
-  const now = new Date();
-  return formatPeriod(now.getFullYear(), now.getMonth(), now.getDate());
-}
-
-async function shiftPeriod(dir) {
-  const [y, m, d] = state.period.date.split('-').map(Number);
-  const mZero = m - 1;
-  let nextY = y, nextM = mZero, nextDay = d;
-
-  if (dir === 1) {
-    if (d <= 15) {
-      nextDay = new Date(y, mZero + 1, 0).getDate();
-    } else {
-      nextM = mZero + 1;
-      if (nextM > 11) { nextM = 0; nextY++; }
-      nextDay = 15;
-    }
-  } else {
-    if (d <= 15) {
-      nextM = mZero - 1;
-      if (nextM < 0) { nextM = 11; nextY--; }
-      nextDay = new Date(nextY, nextM + 1, 0).getDate();
-    } else {
-      nextDay = 15;
-    }
-  }
-
-  state.period = formatPeriod(nextY, nextM, nextDay);
-  await loadPeriodFromSheet();
-  renderApp();
-}
-
-async function goToToday() {
-  state.period = getCurrentPeriod();
-  await loadPeriodFromSheet();
-  renderApp();
-}
-
-async function jumpToDate(dateStr) {
-  const parts = dateStr.split('-').map(Number);
-  if (parts.length < 3 || parts.some(isNaN)) return;
-  state.period = formatPeriod(parts[0], parts[1] - 1, parts[2]);
-  await loadPeriodFromSheet();
-  renderApp();
-  window.scrollTo({ top: 0, behavior: 'smooth' });
-}
-
-// ══════════════════════════════════════════════
-// GOOGLE API INIT & AUTH (sin depender de gapi.js)
-// ══════════════════════════════════════════════
-function gisLoaded() {
-  const apiLoading = document.getElementById('api-loading');
-  const btnSignin = document.getElementById('btn-signin');
-  if (apiLoading) apiLoading.style.display = 'none';
-  if (btnSignin) btnSignin.style.display = 'flex';
-
-  if (!CONFIG.CLIENT_ID) { showSetup(); return; }
-
-  try {
-    state.tokenClient = google.accounts.oauth2.initTokenClient({
-      client_id: CONFIG.CLIENT_ID,
-      scope: CONFIG.SCOPES,
-      callback: (tokenResponse) => {
-        if (tokenResponse.error) {
-          showToast(`Error OAuth: ${tokenResponse.error}`, 'error');
-          return;
-        }
-        saveTokenData(tokenResponse);
-        onSignedIn();
-      },
-    });
-    state.gisReady = true;
-  } catch (e) {
-    console.warn('GIS init fallback:', e);
-  }
-}
-
-function getSavedToken() {
-  const raw = localStorage.getItem('gapi_token') || sessionStorage.getItem('gapi_token');
-  if (!raw) return null;
-  try {
-    const parsed = JSON.parse(raw);
-    if (parsed.expires_at && Date.now() > parsed.expires_at) {
-      localStorage.removeItem('gapi_token');
-      sessionStorage.removeItem('gapi_token');
-      return null;
-    }
-    return parsed;
-  } catch {
-    return null;
-  }
-}
-
-function getAccessToken() {
-  return getSavedToken()?.access_token || '';
-}
-
-function saveTokenData(tokenObj) {
-  if (!tokenObj || !tokenObj.access_token) return;
-  const expiresIn = parseInt(tokenObj.expires_in, 10) || 3500;
-  const data = {
-    ...tokenObj,
-    expires_at: tokenObj.expires_at || (Date.now() + (expiresIn - 60) * 1000),
-  };
-  const str = JSON.stringify(data);
-  localStorage.setItem('gapi_token', str);
-  sessionStorage.setItem('gapi_token', str);
-}
-
-// Captura el token si regresamos de OAuth redirect en el mismo navegador
-function captureHashToken() {
-  if (!window.location.hash) return;
-  const params = new URLSearchParams(window.location.hash.substring(1));
-  const err = params.get('error');
-  if (err) {
-    setTimeout(() => showToast(`Error Google: ${err}`, 'error'), 300);
-    history.replaceState(null, '', window.location.pathname + window.location.search);
-    return;
-  }
-  const accessToken = params.get('access_token');
-  if (accessToken) {
-    saveTokenData({
-      access_token: accessToken,
-      token_type: params.get('token_type') || 'Bearer',
-      expires_in: params.get('expires_in') || '3600',
-    });
-    history.replaceState(null, '', window.location.pathname + window.location.search);
-  }
-}
-captureHashToken();
-
-function isMobileOrStandalone() {
-  return window.matchMedia('(display-mode: standalone)').matches ||
-    window.navigator.standalone === true ||
-    /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
-}
-
-function startRedirectSignIn() {
-  const redirectUri = window.location.origin + window.location.pathname.replace(/\/$/, '');
-  const authUrl = new URL('https://accounts.google.com/o/oauth2/v2/auth');
-  authUrl.searchParams.set('client_id', CONFIG.CLIENT_ID);
-  authUrl.searchParams.set('redirect_uri', redirectUri);
-  authUrl.searchParams.set('response_type', 'token');
-  authUrl.searchParams.set('scope', CONFIG.SCOPES + ' openid email profile');
-  authUrl.searchParams.set('include_granted_scopes', 'true');
-  authUrl.searchParams.set('prompt', 'select_account');
-  window.location.href = authUrl.toString();
-}
-
-function reauth() {
-  localStorage.removeItem('gapi_token');
-  sessionStorage.removeItem('gapi_token');
-  startRedirectSignIn();
-}
-
-function signIn() {
-  if (!CONFIG.CLIENT_ID || !CONFIG.SHEET_ID) { showSetup(); return; }
-  // Usar siempre redirección en la misma ventana (cero popups bloqueados en Brave o Android)
-  startRedirectSignIn();
-}
-
-function signOut() {
-  const token = getAccessToken();
-  if (token && window.google?.accounts?.oauth2) {
-    try { google.accounts.oauth2.revoke(token); } catch {}
-  }
-  localStorage.removeItem('gapi_token');
-  sessionStorage.removeItem('gapi_token');
-  state.user = null;
-  state.rows = [];
-  state.sheetRows = null;
-  state.sheetHeaders = null;
-  state.sheetGid = null;
-  state.sheetColors = null;
-  state.sheetError = null;
-  state.colMap = null;
-  customCategories = [];
-  lastAmounts = {};
-  showAuth();
-}
-
-async function onSignedIn() {
-  const token = getAccessToken();
-  if (!token) {
-    showAuth();
-    return;
-  }
-
-  try {
-    showLoading(true);
-    try {
-      const resp = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
-        headers: { Authorization: `Bearer ${token}` }
-      });
-      if (resp.status === 401) {
-        localStorage.removeItem('gapi_token');
-        sessionStorage.removeItem('gapi_token');
-        showAuth();
-        return;
-      }
-      if (resp.ok) {
-        state.user = await resp.json();
-        localStorage.setItem('last_user_profile', JSON.stringify(state.user));
-      }
-    } catch {
-      const savedProf = localStorage.getItem('last_user_profile');
-      state.user = state.user || (savedProf ? JSON.parse(savedProf) : { given_name: 'Usuario' });
-    }
-
-    // Asignar Sheet y datos aislados según el usuario que inició sesión
-    const sheetKey = userKey('sheet_id');
-    const sheetNameKey = userKey('sheet_name');
-    state.sheetRows = null;
-    state.sheetHeaders = null;
-    state.sheetGid = null;
-    state.sheetColors = null;
-    state.sheetError = null;
-    state.colMap = null;
-    customCategories = loadUserCustomCategories();
-    const cachedLast = localStorage.getItem(userKey('last_amounts'));
-    lastAmounts = cachedLast ? JSON.parse(cachedLast) : (isOwner() ? { ...OWNER_DEFAULT_LAST_AMOUNTS } : {});
-    state.sueldo = getDefaultSueldo();
-
-    if (!isOwner()) {
-      let friendSheetId = localStorage.getItem(sheetKey);
-      const friendSheetName = localStorage.getItem(sheetNameKey);
-      if (!friendSheetId) {
-        // Buscar automáticamente en su Google Drive si ya había creado su hoja antes
-        const found = await findExistingAppSheetInDrive();
-        if (found.id) {
-          friendSheetId = found.id;
-          localStorage.setItem(sheetKey, friendSheetId);
-          localStorage.setItem(sheetNameKey, 'Hoja 2');
-        } else {
-          showChooseSheet(found.driveApiDisabled);
-          return;
-        }
-      }
-      CONFIG.SHEET_ID = friendSheetId;
-      CONFIG.SHEET_NAME = friendSheetName || 'Hoja 2';
-    } else {
-      CONFIG.SHEET_ID = localStorage.getItem('sheet_id') || DEFAULT_CONFIG.SHEET_ID;
-      CONFIG.SHEET_NAME = localStorage.getItem('sheet_name') || DEFAULT_CONFIG.SHEET_NAME;
-    }
-
-    await loadLastAmountsFromSheet();
-    await loadPeriodFromSheet();
-
-    showApp();
-    renderApp();
-
-    if (!state.sheetError) {
-      const nombre = state.user?.given_name || state.user?.name || state.user?.email || 'bienvenido';
-      showToast(`¡Hola, ${nombre}! ✅`);
-    }
-  } catch (e) {
-    console.error(e);
-    showToast('Error al conectar con Google Sheets', 'error');
-    showAuth();
-  } finally {
-    showLoading(false);
-  }
-}
-
-async function sheetsFetch(path, options = {}) {
-  const token = getAccessToken();
-  if (!token) {
-    const err = new Error('No token');
-    err.status = 401;
-    throw err;
-  }
-  const res = await fetch(`https://sheets.googleapis.com/v4/spreadsheets/${CONFIG.SHEET_ID}${path}`, {
-    ...options,
-    headers: {
-      Authorization: `Bearer ${token}`,
-      'Content-Type': 'application/json',
-      ...(options.headers || {}),
-    },
+  // Config & Auth
+  const [config, setConfig] = useState({
+    CLIENT_ID: localStorage.getItem('gcp_client_id') || SC.DEFAULT_CONFIG.CLIENT_ID,
+    SHEET_ID: localStorage.getItem('sheet_id') || SC.DEFAULT_CONFIG.SHEET_ID,
+    SHEET_NAME: localStorage.getItem('sheet_name') || SC.DEFAULT_CONFIG.SHEET_NAME,
   });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    const err = new Error(data?.error?.message || `HTTP ${res.status}`);
-    err.status = res.status;
-    err.result = data;
-    throw err;
-  }
-  return { result: data };
-}
+  const [user, setUser] = useState(null);
+  const [driveApiDisabled, setDriveApiDisabled] = useState(false);
 
-// ══════════════════════════════════════════════
-// GOOGLE SHEETS — HELPERS DE COLUMNAS Y FECHAS
-// ══════════════════════════════════════════════
-function parseSheetDate(raw) {
-  if (raw == null || raw === '') return '';
-  if (!isNaN(raw)) {
-    const utcDays = Math.floor(parseFloat(raw) - 25569);
-    const d = new Date(utcDays * 86400 * 1000);
-    return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`;
-  }
-  const s = String(raw).trim();
-  // Soporta YYYY-MM-DD
-  if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.substring(0, 10);
-  // Soporta DD/MM/YYYY
-  const m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
-  if (m) return `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
-  return s.substring(0, 10);
-}
+  // Datos de Google Sheets y estado de quincena
+  const [sheetRows, setSheetRows] = useState(null);
+  const [sheetHeaders, setSheetHeaders] = useState(null);
+  const [sheetGid, setSheetGid] = useState(null);
+  const [sheetColors, setSheetColors] = useState(null);
+  const [colMap, setColMap] = useState(null);
+  const [sheetError, setSheetError] = useState(null);
 
-// Compara si dos fechas (YYYY-MM-DD) pertenecen a la misma quincena (ej: 2026-11-13 y 2026-11-15)
-function sameQuincena(dateA, dateB) {
-  if (!dateA || !dateB) return false;
-  const a = dateA.split('-').map(Number);
-  const b = dateB.split('-').map(Number);
-  if (a.length < 3 || b.length < 3 || a.some(isNaN) || b.some(isNaN)) return false;
-  if (a[0] !== b[0] || a[1] !== b[1]) return false;
-  return (a[2] <= 15) === (b[2] <= 15);
-}
+  const [fixedCats, setFixedCats] = useState([]);
+  const [customCats, setCustomCats] = useState([]);
+  const [lastAmounts, setLastAmounts] = useState({});
+  const [sueldo, setSueldo] = useState(SC.DEFAULT_SUELDO);
+  const [period, setPeriod] = useState(() => SC.getCurrentPeriod());
+  const [rows, setRows] = useState([]);
+  const [notas, setNotas] = useState('');
+  const [onboardingHidden, setOnboardingHidden] = useState(false);
+  const [sueldoFixedFlag, setSueldoFixedFlag] = useState(false);
 
-function normCol(name) {
-  return String(name || '')
-    .trim()
-    .toLowerCase()
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '');
-}
+  // Modales
+  const [modal, setModal] = useState(null); // null | 'sheet' | 'cols' | 'fixed' | 'help'
 
-function buildColMap(headerRow) {
-  const map = {};
-  if (Array.isArray(headerRow) && headerRow.some(h => normCol(h) === 'fecha' || normCol(h) === 'mami')) {
-    headerRow.forEach((h, idx) => {
-      const n = normCol(h);
-      if (n) map[n] = idx;
-    });
-  } else {
-    SHEET_COLUMNS.forEach((h, idx) => {
-      map[normCol(h)] = idx;
-    });
-  }
-  return map;
-}
+  const showToast = useCallback((msg, type = 'success') => {
+    clearTimeout(toastTimerRef.current);
+    setToast({ show: true, msg, type });
+    toastTimerRef.current = setTimeout(() => {
+      setToast(prev => ({ ...prev, show: false }));
+    }, 3000);
+  }, []);
 
-function getColIdx(colName) {
-  const map = state.colMap || buildColMap(null);
-  const n = normCol(colName);
-  if (n in map) return map[n];
-  return SHEET_COLUMNS.indexOf(colName);
-}
+  // Aplicar tema claro / oscuro
+  useEffect(() => {
+    document.documentElement.setAttribute('data-theme', theme);
+    localStorage.setItem('app_theme', theme);
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) metaTheme.setAttribute('content', theme === 'light' ? '#f1f5f9' : '#090d16');
+  }, [theme]);
 
-function parseNumeric(raw) {
-  if (raw == null || raw === '') return NaN;
-  if (typeof raw === 'number') return raw;
-  const cleaned = String(raw).replace(/[^0-9.-]/g, '');
-  return cleaned ? parseFloat(cleaned) : NaN;
-}
+  // Cerrar modales con Escape
+  useEffect(() => {
+    const onKey = e => {
+      if (e.key === 'Escape') setModal(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
 
-async function fetchAllSheetRows(force = false) {
-  if (!force && Array.isArray(state.sheetRows)) return state.sheetRows;
+  const userEmail = (user?.email || '').toLowerCase();
+  const ownerFlag = SC.isOwnerEmail(userEmail);
 
-  const tryRead = async (sheetName) => {
-    const range = `'${sheetName.replace(/'/g, "''")}'!A1:Z`;
-    return await sheetsFetch(`/values/${encodeURIComponent(range)}?valueRenderOption=UNFORMATTED_VALUE`);
-  };
+  const { fixedCats: activeFixedCats, varCats, allCats } = useMemo(
+    () => SC.computeCategories(userEmail, fixedCats, customCats),
+    [userEmail, fixedCats, customCats]
+  );
 
-  let res;
-  try {
-    res = await tryRead(CONFIG.SHEET_NAME);
-  } catch (err) {
-    // Si falla por nombre de pestaña inválido (400), buscar las pestañas reales del documento
-    if (err.status === 400) {
-      const meta = await sheetsFetch('?fields=sheets.properties.title');
-      const titles = (meta.result.sheets || []).map(s => s.properties.title);
-      if (titles.length === 0) throw err;
+  // Cargar filas de un periodo desde datos en memoria
+  const applyPeriodData = useCallback((targetDate, rowsData, headersMap, colorsMap, allCategories, email) => {
+    const nextRows = [];
+    let nextNotas = '';
+    let nextSueldo = SC.loadUserDefaultSueldo(email);
 
-      // Probar cada pestaña hasta encontrar la que tiene 'Fecha' o 'Mami', o usar la última/primera
-      let chosen = titles.find(t => normCol(t) === normCol(CONFIG.SHEET_NAME)) || titles[titles.length - 1];
-      for (const t of titles) {
-        const testRes = await tryRead(t);
-        const firstRow = (testRes.result.values || [])[0] || [];
-        if (firstRow.some(c => normCol(c) === 'fecha' || normCol(c) === 'mami')) {
-          chosen = t;
-          res = testRes;
-          break;
-        }
-      }
-      if (!res) res = await tryRead(chosen);
-      CONFIG.SHEET_NAME = chosen;
-      localStorage.setItem(userKey('sheet_name'), chosen);
-      showToast(`Conectado a pestaña "${chosen}"`);
-    } else {
-      throw err;
-    }
-  }
-
-  state.sheetError = null;
-  const allValues = res.result.values || [];
-  if (allValues.length > 0 && allValues[0].some(c => normCol(c) === 'fecha' || normCol(c) === 'mami')) {
-    state.sheetHeaders = allValues[0];
-    state.colMap = buildColMap(allValues[0]);
-    state.sheetRows = allValues.slice(1);
-    // Registrar columnas personalizadas que ya existan en la fila 1 del Sheet
-    allValues[0].forEach(h => {
-      const clean = String(h || '').trim();
-      const n = normCol(clean);
-      if (clean && !SYSTEM_COLUMNS.has(n) && !getAllCategories().some(c => normCol(c) === n)) {
-        customCategories.push(clean);
-      }
-    });
-    saveUserCustomCategories();
-  } else {
-    state.sheetHeaders = isOwner() ? SHEET_COLUMNS : ['Fecha', 'Total Gastos', 'Sueldo Quincenal', 'Restante', 'Notas'];
-    state.colMap = buildColMap(null);
-    state.sheetRows = allValues;
-  }
-
-  // Obtener sheetId numérico y colores de celdas para restaurar listo/pendiente
-  try {
-    const meta = await sheetsFetch('?fields=sheets.properties(sheetId,title)');
-    const match = (meta.result.sheets || []).find(s => normCol(s.properties.title) === normCol(CONFIG.SHEET_NAME));
-    if (match) state.sheetGid = match.properties.sheetId;
-
-    const sheetEscaped = CONFIG.SHEET_NAME.replace(/'/g, "''");
-    const colorRange = `'${sheetEscaped}'!A2:Z`;
-    const fmtRes = await sheetsFetch(`?ranges=${encodeURIComponent(colorRange)}&fields=sheets.data.rowData.values.effectiveFormat.backgroundColor`);
-    const rowData = fmtRes.result?.sheets?.[0]?.data?.[0]?.rowData || [];
-    const colorsMap = {};
-    rowData.forEach((r, rIdx) => {
-      (r.values || []).forEach((cell, cIdx) => {
-        const bg = cell?.effectiveFormat?.backgroundColor;
-        if (!bg) return;
-        const red = bg.red || 0, green = bg.green || 0, blue = bg.blue || 0;
-        // Amarillo/ámbar = pendiente; verde = listo
-        if (red > 0.88 && green > 0.8 && blue < 0.82) {
-          colorsMap[`${rIdx}:${cIdx}`] = 'pendiente';
-        } else if (green > 0.85 && red < 0.88 && blue < 0.92) {
-          colorsMap[`${rIdx}:${cIdx}`] = 'listo';
-        }
-      });
-    });
-    state.sheetColors = colorsMap;
-  } catch (colorErr) {
-    console.warn('No se pudieron leer colores de celdas:', colorErr);
-  }
-
-  return state.sheetRows;
-}
-
-// ══════════════════════════════════════════════
-// GOOGLE SHEETS — LEER ÚLTIMOS MONTOS
-// ══════════════════════════════════════════════
-async function loadLastAmountsFromSheet() {
-  try {
-    const rows = await fetchAllSheetRows(true);
-    const cols = getAllCategories();
-    rows.forEach(row => {
-      cols.forEach(col => {
-        const colIdx = getColIdx(col);
-        if (colIdx < 0) return;
-        const num = parseNumeric(row[colIdx]);
-        if (!isNaN(num) && num > 0) {
-          lastAmounts[col] = num;
-        }
-      });
-    });
-    localStorage.setItem(userKey('last_amounts'), JSON.stringify(lastAmounts));
-  } catch (e) {
-    const cached = localStorage.getItem(userKey('last_amounts'));
-    if (cached) lastAmounts = JSON.parse(cached);
-    console.warn('Error leyendo últimos montos:', e);
-    if (e.status === 401) {
-      reauth();
-    } else {
-      const msg = e?.result?.error?.message || e.message || 'No se pudo leer el Google Sheet';
-      state.sheetError = `(${e.status || 'Error'}) ${msg}`;
-      showToast(state.sheetError, 'error');
-    }
-  }
-}
-
-// ══════════════════════════════════════════════
-// GOOGLE SHEETS — LEER PERIODO ACTUAL
-// ══════════════════════════════════════════════
-async function loadPeriodFromSheet(forceRefresh = false) {
-  try {
-    if (forceRefresh) showLoading(true);
-    const rows = await fetchAllSheetRows(forceRefresh);
-    const targetDate = state.period.date;
-
-    state.rows = [];
-    state.notas = '';
-    state.sueldo = getDefaultSueldo();
-
-    rows.forEach((row, ri) => {
-      const rowDate = parseSheetDate(row[0]);
-      if (sameQuincena(rowDate, targetDate)) {
-        getAllCategories().forEach(col => {
-          const colIdx = getColIdx(col);
-          const val = colIdx >= 0 ? parseNumeric(row[colIdx]) : NaN;
+    (rowsData || []).forEach((row, ri) => {
+      const rowDate = SC.parseSheetDate(row[0]);
+      if (SC.sameQuincena(rowDate, targetDate)) {
+        allCategories.forEach(col => {
+          const colIdx = SC.getColIdx(col, headersMap);
+          const val = colIdx >= 0 ? SC.parseNumeric(row[colIdx]) : NaN;
           if (!isNaN(val) && val > 0) {
-            const colorStatus = state.sheetColors?.[`${ri}:${colIdx}`] || 'listo';
-            state.rows.push({ categoria: col, monto: val, estado: colorStatus, sheetRow: ri + 2 });
+            const colorStatus = colorsMap?.[`${ri}:${colIdx}`] || 'listo';
+            nextRows.push({ id: `${col}-${ri}-${Math.random()}`, categoria: col, monto: String(val), estado: colorStatus });
           }
         });
-        const notaIdx = getColIdx('Notas');
-        if (notaIdx >= 0 && row[notaIdx]) state.notas = row[notaIdx];
-        const sueldoIdx = getColIdx('Sueldo Quincenal');
-        const sueldoVal = sueldoIdx >= 0 ? parseNumeric(row[sueldoIdx]) : NaN;
-        if (!isNaN(sueldoVal) && sueldoVal > 0) state.sueldo = sueldoVal;
+        const notaIdx = SC.getColIdx('Notas', headersMap);
+        if (notaIdx >= 0 && row[notaIdx]) nextNotas = String(row[notaIdx]);
+        const sueldoIdx = SC.getColIdx('Sueldo Quincenal', headersMap);
+        const sueldoVal = sueldoIdx >= 0 ? SC.parseNumeric(row[sueldoIdx]) : NaN;
+        if (!isNaN(sueldoVal) && sueldoVal > 0) nextSueldo = sueldoVal;
       }
     });
-  } catch (e) {
-    console.error('Error en loadPeriodFromSheet:', e);
-    if (e.status === 401) {
-      showToast('Sesión expirada — reconectando…', 'error');
-      reauth();
-    } else {
-      const msg = e?.result?.error?.message || 'Error al leer la hoja';
+
+    setRows(nextRows);
+    setNotas(nextNotas);
+    setSueldo(nextSueldo);
+  }, []);
+
+  // Leer todo el Sheet desde Google Sheets API
+  const fetchSheetData = useCallback(async (sheetId, sheetName, email, curFixed, curCustom) => {
+    const tryRead = async name => {
+      const range = `'${name.replace(/'/g, "''")}'!A1:Z`;
+      return await SC.sheetsFetch(sheetId, `/values/${encodeURIComponent(range)}?valueRenderOption=UNFORMATTED_VALUE`);
+    };
+
+    let activeName = sheetName;
+    let res;
+    try {
+      res = await tryRead(activeName);
+    } catch (err) {
+      if (err.status === 400) {
+        const meta = await SC.sheetsFetch(sheetId, '?fields=sheets.properties.title');
+        const titles = (meta.result.sheets || []).map(s => s.properties.title);
+        if (titles.length === 0) throw err;
+        let chosen = titles.find(t => SC.normCol(t) === SC.normCol(activeName)) || titles[titles.length - 1];
+        for (const t of titles) {
+          const testRes = await tryRead(t);
+          const firstRow = (testRes.result.values || [])[0] || [];
+          if (firstRow.some(c => SC.normCol(c) === 'fecha' || SC.normCol(c) === 'mami')) {
+            chosen = t;
+            res = testRes;
+            break;
+          }
+        }
+        if (!res) res = await tryRead(chosen);
+        activeName = chosen;
+        localStorage.setItem(SC.userKeyFor(email, 'sheet_name'), chosen);
+        setConfig(prev => ({ ...prev, SHEET_NAME: chosen }));
+        showToast(`Conectado a pestaña "${chosen}"`);
+      } else {
+        throw err;
+      }
+    }
+
+    const allValues = res.result.values || [];
+    let headers = SC.isOwnerEmail(email) ? SC.SHEET_COLUMNS : ['Fecha', 'Total Gastos', 'Sueldo Quincenal', 'Restante', 'Notas'];
+    let parsedMap = SC.buildColMap(null);
+    let dataRows = allValues;
+    let nextCustom = [...curCustom];
+
+    if (allValues.length > 0 && allValues[0].some(c => SC.normCol(c) === 'fecha' || SC.normCol(c) === 'mami')) {
+      headers = allValues[0];
+      parsedMap = SC.buildColMap(headers);
+      dataRows = allValues.slice(1);
+      const known = SC.computeCategories(email, curFixed, nextCustom).allCats;
+      allValues[0].forEach(h => {
+        const clean = String(h || '').trim();
+        const n = SC.normCol(clean);
+        if (clean && !SC.SYSTEM_COLUMNS.has(n) && !known.some(c => SC.normCol(c) === n)) {
+          nextCustom.push(clean);
+        }
+      });
+      localStorage.setItem(SC.userKeyFor(email, 'custom_categories'), JSON.stringify(nextCustom));
+    }
+
+    // Leer sheetId numérico y colores de celdas
+    let nextGid = null;
+    let nextColors = {};
+    try {
+      const meta = await SC.sheetsFetch(sheetId, '?fields=sheets.properties(sheetId,title)');
+      const match = (meta.result.sheets || []).find(s => SC.normCol(s.properties.title) === SC.normCol(activeName));
+      if (match) nextGid = match.properties.sheetId;
+
+      const sheetEscaped = activeName.replace(/'/g, "''");
+      const colorRange = `'${sheetEscaped}'!A2:Z`;
+      const fmtRes = await SC.sheetsFetch(sheetId, `?ranges=${encodeURIComponent(colorRange)}&fields=sheets.data.rowData.values.effectiveFormat.backgroundColor`);
+      const rowData = fmtRes.result?.sheets?.[0]?.data?.[0]?.rowData || [];
+      rowData.forEach((r, rIdx) => {
+        (r.values || []).forEach((cell, cIdx) => {
+          const bg = cell?.effectiveFormat?.backgroundColor;
+          if (!bg) return;
+          const red = bg.red || 0, green = bg.green || 0, blue = bg.blue || 0;
+          if (red > 0.88 && green > 0.8 && blue < 0.82) nextColors[`${rIdx}:${cIdx}`] = 'pendiente';
+          else if (green > 0.85 && red < 0.88 && blue < 0.92) nextColors[`${rIdx}:${cIdx}`] = 'listo';
+        });
+      });
+    } catch (e) {
+      console.warn('Colores de celda:', e);
+    }
+
+    // Calcular últimos montos
+    const allCatsList = SC.computeCategories(email, curFixed, nextCustom).allCats;
+    const cachedLast = localStorage.getItem(SC.userKeyFor(email, 'last_amounts'));
+    const nextLast = cachedLast
+      ? JSON.parse(cachedLast)
+      : (SC.isOwnerEmail(email) ? { ...SC.OWNER_DEFAULT_LAST_AMOUNTS } : {});
+
+    dataRows.forEach(row => {
+      allCatsList.forEach(col => {
+        const idx = SC.getColIdx(col, parsedMap);
+        if (idx < 0) return;
+        const num = SC.parseNumeric(row[idx]);
+        if (!isNaN(num) && num > 0) nextLast[col] = num;
+      });
+    });
+    localStorage.setItem(SC.userKeyFor(email, 'last_amounts'), JSON.stringify(nextLast));
+
+    return {
+      activeName, headers, parsedMap, dataRows, nextGid, nextColors, nextCustom, nextLast, allCatsList,
+    };
+  }, [showToast]);
+
+  // Proceso de inicio de sesión
+  const completeSignIn = useCallback(async (overrideSheetId = null, overrideSheetName = null) => {
+    const token = SC.getAccessToken();
+    if (!token) { setScreen('auth'); return; }
+
+    setLoading(true);
+    try {
+      let profile = user;
+      try {
+        const resp = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (resp.status === 401) {
+          SC.clearTokenData();
+          setScreen('auth');
+          return;
+        }
+        if (resp.ok) {
+          profile = await resp.json();
+          localStorage.setItem('last_user_profile', JSON.stringify(profile));
+        }
+      } catch {
+        const savedProf = localStorage.getItem('last_user_profile');
+        profile = profile || (savedProf ? JSON.parse(savedProf) : { given_name: 'Usuario' });
+      }
+      setUser(profile);
+
+      const email = (profile?.email || '').toLowerCase();
+      const isOwn = SC.isOwnerEmail(email);
+      const uCustom = SC.loadUserCustomCats(email);
+      const uFixed = SC.loadUserFixedCats(email);
+      setCustomCats(uCustom);
+      setFixedCats(uFixed);
+      setOnboardingHidden(localStorage.getItem(SC.userKeyFor(email, 'hide_onboarding')) === '1');
+      setSueldoFixedFlag(localStorage.getItem(SC.userKeyFor(email, 'default_sueldo')) !== null);
+
+      let targetSheetId = overrideSheetId;
+      let targetSheetName = overrideSheetName;
+
+      if (!targetSheetId) {
+        if (isOwn) {
+          targetSheetId = localStorage.getItem('sheet_id') || SC.DEFAULT_CONFIG.SHEET_ID;
+          targetSheetName = localStorage.getItem('sheet_name') || SC.DEFAULT_CONFIG.SHEET_NAME;
+        } else {
+          targetSheetId = localStorage.getItem(SC.userKeyFor(email, 'sheet_id'));
+          targetSheetName = localStorage.getItem(SC.userKeyFor(email, 'sheet_name')) || 'Hoja 2';
+          if (!targetSheetId) {
+            const found = await SC.findExistingAppSheetInDrive();
+            if (found.id) {
+              targetSheetId = found.id;
+              localStorage.setItem(SC.userKeyFor(email, 'sheet_id'), found.id);
+              localStorage.setItem(SC.userKeyFor(email, 'sheet_name'), 'Hoja 2');
+            } else {
+              setDriveApiDisabled(found.driveApiDisabled);
+              setScreen('choose');
+              return;
+            }
+          }
+        }
+      }
+
+      setConfig(prev => ({ ...prev, SHEET_ID: targetSheetId, SHEET_NAME: targetSheetName || 'Hoja 2' }));
+      setSheetError(null);
+
+      try {
+        const fetched = await fetchSheetData(targetSheetId, targetSheetName || 'Hoja 2', email, uFixed, uCustom);
+        setSheetHeaders(fetched.headers);
+        setColMap(fetched.parsedMap);
+        setSheetRows(fetched.dataRows);
+        setSheetGid(fetched.nextGid);
+        setSheetColors(fetched.nextColors);
+        setCustomCats(fetched.nextCustom);
+        setLastAmounts(fetched.nextLast);
+        applyPeriodData(period.date, fetched.dataRows, fetched.parsedMap, fetched.nextColors, fetched.allCatsList, email);
+        setScreen('app');
+        showToast(`¡Hola, ${profile?.given_name || profile?.name || 'bienvenido'}! ✅`);
+      } catch (e) {
+        if (e.status === 401) {
+          SC.clearTokenData();
+          SC.startRedirectSignIn(config.CLIENT_ID);
+          return;
+        }
+        const msg = `(${e.status || 'Error'}) ${e?.result?.error?.message || e.message || 'No se pudo leer Google Sheets'}`;
+        setSheetError(msg);
+        setScreen('app');
+        showToast(msg, 'error');
+      }
+    } finally {
+      setLoading(false);
+    }
+  }, [user, period.date, config.CLIENT_ID, fetchSheetData, applyPeriodData, showToast]);
+
+  // Boot: capturar token de hash o sesión guardada
+  useEffect(() => {
+    if (!config.CLIENT_ID || !config.SHEET_ID) {
+      setScreen('setup');
+      return;
+    }
+    const hashRes = SC.captureHashToken();
+    if (hashRes?.error) {
+      setTimeout(() => showToast(`Error Google: ${hashRes.error}`, 'error'), 250);
+    }
+    if (SC.getAccessToken()) {
+      completeSignIn();
+    }
+  }, []);
+
+  // ── Acciones principales ─────────────────────────────────────────
+  const handleSignIn = () => {
+    if (!config.CLIENT_ID || !config.SHEET_ID) { setScreen('setup'); return; }
+    SC.startRedirectSignIn(config.CLIENT_ID);
+  };
+
+  const handleSignOut = () => {
+    const token = SC.getAccessToken();
+    if (token && window.google?.accounts?.oauth2) {
+      try { window.google.accounts.oauth2.revoke(token); } catch {}
+    }
+    SC.clearTokenData();
+    setUser(null);
+    setRows([]);
+    setSheetRows(null);
+    setSheetHeaders(null);
+    setSheetGid(null);
+    setSheetColors(null);
+    setSheetError(null);
+    setColMap(null);
+    setModal(null);
+    setScreen('auth');
+  };
+
+  const handleSyncAll = async () => {
+    if (!SC.getAccessToken()) { handleSignIn(); return; }
+    setLoading(true);
+    try {
+      const fetched = await fetchSheetData(config.SHEET_ID, config.SHEET_NAME, userEmail, fixedCats, customCats);
+      setSheetHeaders(fetched.headers);
+      setColMap(fetched.parsedMap);
+      setSheetRows(fetched.dataRows);
+      setSheetGid(fetched.nextGid);
+      setSheetColors(fetched.nextColors);
+      setCustomCats(fetched.nextCustom);
+      setLastAmounts(fetched.nextLast);
+      applyPeriodData(period.date, fetched.dataRows, fetched.parsedMap, fetched.nextColors, fetched.allCatsList, userEmail);
+      setSheetError(null);
+      showToast('Todo sincronizado con Google Sheets ✅');
+    } catch (e) {
+      if (e.status === 401) { SC.clearTokenData(); SC.startRedirectSignIn(config.CLIENT_ID); return; }
+      const msg = e?.result?.error?.message || e.message || 'Error al sincronizar';
+      setSheetError(msg);
       showToast(msg, 'error');
+    } finally {
+      setLoading(false);
     }
-  } finally {
-    showLoading(false);
-  }
-}
+  };
 
-// ══════════════════════════════════════════════
-// GOOGLE SHEETS — GUARDAR
-// ══════════════════════════════════════════════
-async function saveToSheet() {
-  if (state.saving) return;
-  if (!CONFIG.SHEET_ID) { showToast('Configura el ID de tu hoja primero', 'error'); return; }
+  const handleShiftPeriod = dir => {
+    const next = SC.shiftPeriodObj(period.date, dir);
+    setPeriod(next);
+    applyPeriodData(next.date, sheetRows, colMap, sheetColors, allCats, userEmail);
+  };
 
-  // Validar que todas las filas tengan estado obligatorio ('listo' o 'pendiente')
-  const missingStatus = state.rows.some(r => r.estado !== 'listo' && r.estado !== 'pendiente');
-  if (missingStatus) {
-    showToast('Selecciona Listo o Pendiente en todos los pagos', 'error');
-    return;
-  }
+  const handleGoToToday = () => {
+    const today = SC.getCurrentPeriod();
+    setPeriod(today);
+    applyPeriodData(today.date, sheetRows, colMap, sheetColors, allCats, userEmail);
+  };
 
-  state.saving = true;
-  renderApp();
-  showLoading(true);
+  const handleJumpToDate = dateStr => {
+    const parts = dateStr.split('-').map(Number);
+    if (parts.length < 3 || parts.some(isNaN)) return;
+    const next = SC.formatPeriod(parts[0], parts[1] - 1, parts[2]);
+    setPeriod(next);
+    applyPeriodData(next.date, sheetRows, colMap, sheetColors, allCats, userEmail);
+    setModal(null);
+    setActiveTab('pagos');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
 
-  try {
-    const sheetEscaped = CONFIG.SHEET_NAME.replace(/'/g, "''");
+  const handleFixSueldo = () => {
+    const val = parseFloat(sueldo) || 0;
+    localStorage.setItem(SC.userKeyFor(userEmail, 'default_sueldo'), String(val));
+    setSueldoFixedFlag(true);
+    showToast(`Sueldo quincenal fijado en RD$ ${SC.fmt(val)} 📌`);
+  };
 
-    // 1. Verificar si hay categorías nuevas que aún no tienen columna en la fila 1 del Sheet
-    if (!state.colMap) await fetchAllSheetRows(true);
-    for (const r of state.rows) {
-      if (r.categoria) await ensureColumnInSheet(r.categoria);
+  const ensureColumnInSheet = async (colName, curHeaders, curMap, curRows, curColors, curGid) => {
+    const n = SC.normCol(colName);
+    if (!n || (curMap && (n in curMap))) {
+      return { headers: curHeaders, map: curMap, rows: curRows, colors: curColors };
     }
+    const headers = [...(curHeaders || SC.SHEET_COLUMNS)];
+    const totalIdx = headers.findIndex(h => SC.normCol(h) === 'total gastos');
+    const insertIdx = totalIdx >= 0 ? totalIdx : headers.length;
 
-    const headers = [...(state.sheetHeaders || SHEET_COLUMNS)];
-    const colCount = Math.max(headers.length, Object.keys(state.colMap || {}).length);
-    // Usar null por defecto para no sobrescribir fórmulas en columnas de sistema (ej: Conversion a pesos)
-    const rowData = new Array(colCount).fill(null);
-    rowData[0] = state.period.date;
-
-    // Inicializar columnas editables en '' para limpiar las que se eliminaron de esta quincena
-    const allCats = getAllCategories();
-    allCats.forEach(cat => {
-      const idx = getColIdx(cat);
-      if (idx >= 0) rowData[idx] = '';
-    });
-
-    const cellStatuses = {}; // colIdx -> 'listo' | 'pendiente'
-    state.rows.forEach(r => {
-      const colIdx = getColIdx(r.categoria);
-      const val = parseFloat(r.monto);
-      if (colIdx >= 0 && !isNaN(val) && val > 0) {
-        rowData[colIdx] = (parseFloat(rowData[colIdx]) || 0) + val;
-        cellStatuses[colIdx] = r.estado === 'pendiente' ? 'pendiente' : 'listo';
-      }
-    });
-
-    const total = calcTotal();
-    const totalIdx = getColIdx('Total Gastos');
-    const sueldoIdx = getColIdx('Sueldo Quincenal');
-    const restIdx = getColIdx('Restante');
-    const notasIdx = getColIdx('Notas');
-    if (totalIdx >= 0) rowData[totalIdx] = total;
-    if (sueldoIdx >= 0) rowData[sueldoIdx] = state.sueldo;
-    if (restIdx >= 0) rowData[restIdx] = state.sueldo - total;
-    if (notasIdx >= 0) rowData[notasIdx] = state.notas;
-
-    const colARange = `'${sheetEscaped}'!A:A`;
-    const readRes = await sheetsFetch(`/values/${encodeURIComponent(colARange)}?valueRenderOption=UNFORMATTED_VALUE`);
-    const colA = (readRes.result.values || []).map(r => r[0] || '');
-    let targetRow = -1;
-    colA.forEach((val, i) => {
-      if (i === 0) return;
-      if (sameQuincena(parseSheetDate(val), state.period.date)) targetRow = i + 1;
-    });
-
-    if (targetRow > 0) {
-      const updateRange = `'${sheetEscaped}'!A${targetRow}`;
-      await sheetsFetch(`/values/${encodeURIComponent(updateRange)}?valueInputOption=USER_ENTERED`, {
-        method: 'PUT',
-        body: JSON.stringify({ values: [rowData] }),
-      });
-    } else {
-      const appendRes = await sheetsFetch(`/values/${encodeURIComponent(colARange)}:append?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS`, {
+    if (totalIdx >= 0 && curGid != null) {
+      await SC.sheetsFetch(config.SHEET_ID, ':batchUpdate', {
         method: 'POST',
-        body: JSON.stringify({ values: [rowData.map(v => v === null ? '' : v)] }),
+        body: JSON.stringify({
+          requests: [{
+            insertDimension: {
+              range: { sheetId: curGid, dimension: 'COLUMNS', startIndex: insertIdx, endIndex: insertIdx + 1 },
+              inheritFromBefore: true,
+            },
+          }],
+        }),
       });
-      const updatedRange = appendRes.result?.updates?.updatedRange || '';
-      const rowMatch = updatedRange.match(/![A-Z]+(\d+)/);
-      if (rowMatch) targetRow = parseInt(rowMatch[1], 10);
     }
 
-    // 2. Copiar formato de la fila anterior si es nueva, aplicar verde/amarillo y limpiar color de celdas borradas
-    if (targetRow > 0 && state.sheetGid != null) {
-      const requests = [];
-      if (targetRow > 2) {
-        requests.push({
-          copyPaste: {
-            source: {
-              sheetId: state.sheetGid,
-              startRowIndex: targetRow - 2,
-              endRowIndex: targetRow - 1,
-              startColumnIndex: 0,
-              endColumnIndex: colCount,
-            },
-            destination: {
-              sheetId: state.sheetGid,
-              startRowIndex: targetRow - 1,
-              endRowIndex: targetRow,
-              startColumnIndex: 0,
-              endColumnIndex: colCount,
-            },
-            pasteType: 'PASTE_FORMAT',
-          },
-        });
-      }
-      allCats.forEach(cat => {
-        const cIdx = getColIdx(cat);
-        if (cIdx < 0) return;
-        const status = cellStatuses[cIdx];
-        const cellFmt = status
-          ? { backgroundColor: status === 'listo' ? { red: 0.82, green: 0.96, blue: 0.87 } : { red: 1.0, green: 0.94, blue: 0.76 } }
-          : {};
-        requests.push({
-          repeatCell: {
-            range: {
-              sheetId: state.sheetGid,
-              startRowIndex: targetRow - 1,
-              endRowIndex: targetRow,
-              startColumnIndex: cIdx,
-              endColumnIndex: cIdx + 1,
-            },
-            cell: { userEnteredFormat: cellFmt },
-            fields: 'userEnteredFormat.backgroundColor',
-          },
-        });
+    headers.splice(insertIdx, 0, colName);
+    const nextMap = SC.buildColMap(headers);
+    const nextRows = Array.isArray(curRows)
+      ? curRows.map(r => { const copy = [...r]; if (copy.length > insertIdx) copy.splice(insertIdx, 0, ''); return copy; })
+      : curRows;
+    let nextColors = curColors;
+    if (curColors) {
+      nextColors = {};
+      Object.entries(curColors).forEach(([k, v]) => {
+        const [rStr, cStr] = k.split(':');
+        const cIdx = parseInt(cStr, 10);
+        nextColors[`${rStr}:${cIdx >= insertIdx ? cIdx + 1 : cIdx}`] = v;
       });
-      if (requests.length > 0) {
-        await sheetsFetch(':batchUpdate', {
-          method: 'POST',
-          body: JSON.stringify({ requests }),
-        });
-      }
     }
 
-    showToast('✅ Guardado con colores en Sheet');
-    await loadLastAmountsFromSheet();
-  } catch (e) {
-    console.error(e);
-    if (e.status === 401) {
-      reauth();
-    } else {
-      showToast('Error al guardar. Verifica permisos.', 'error');
-    }
-  } finally {
-    state.saving = false;
-    showLoading(false);
-    renderApp();
-  }
-}
-
-// ══════════════════════════════════════════════
-// MANEJO DE FILAS Y PAGOS FIJOS
-// ══════════════════════════════════════════════
-function addRow(cat, defaultStatus = 'pendiente') {
-  const allCats = getAllCategories();
-  if (!cat && allCats.length === 0) {
-    addCustomCategory();
-    return;
-  }
-  const categoria = cat || allCats[0];
-  const monto = lastAmounts[categoria] != null ? lastAmounts[categoria] : '';
-  const estado = defaultStatus === 'listo' ? 'listo' : 'pendiente';
-  state.rows.push({ categoria, monto, estado });
-  renderApp();
-  setTimeout(() => {
-    document.getElementById('rows-list')?.lastElementChild?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-  }, 80);
-}
-
-async function ensureColumnInSheet(colName) {
-  if (!getAccessToken()) return;
-  if (!state.colMap) await fetchAllSheetRows(true);
-  const n = normCol(colName);
-  if (!n || (n in state.colMap)) return;
-
-  const sheetEscaped = CONFIG.SHEET_NAME.replace(/'/g, "''");
-  const headers = [...(state.sheetHeaders || SHEET_COLUMNS)];
-
-  // Insertar antes de "Total Gastos" para mantener Total/Sueldo/Restante/Notas al final
-  const totalIdx = headers.findIndex(h => normCol(h) === 'total gastos');
-  const insertIdx = totalIdx >= 0 ? totalIdx : headers.length;
-
-  if (totalIdx >= 0 && state.sheetGid != null) {
-    await sheetsFetch(':batchUpdate', {
-      method: 'POST',
-      body: JSON.stringify({
-        requests: [{
-          insertDimension: {
-            range: {
-              sheetId: state.sheetGid,
-              dimension: 'COLUMNS',
-              startIndex: insertIdx,
-              endIndex: insertIdx + 1,
-            },
-            inheritFromBefore: true,
-          },
-        }],
-      }),
+    const sheetEscaped = config.SHEET_NAME.replace(/'/g, "''");
+    await SC.sheetsFetch(config.SHEET_ID, `/values/${encodeURIComponent(`'${sheetEscaped}'!A1`)}?valueInputOption=USER_ENTERED`, {
+      method: 'PUT',
+      body: JSON.stringify({ values: [headers] }),
     });
-  }
 
-  headers.splice(insertIdx, 0, colName);
-  state.sheetHeaders = headers;
-  state.colMap = buildColMap(headers);
+    setSheetHeaders(headers);
+    setColMap(nextMap);
+    setSheetRows(nextRows);
+    setSheetColors(nextColors);
+    return { headers, map: nextMap, rows: nextRows, colors: nextColors };
+  };
 
-  // Mantener alineadas las filas y colores en memoria con la nueva columna insertada
-  if (Array.isArray(state.sheetRows)) {
-    state.sheetRows.forEach(row => {
-      if (row.length > insertIdx) row.splice(insertIdx, 0, '');
-    });
-  }
-  if (state.sheetColors) {
-    const shifted = {};
-    Object.entries(state.sheetColors).forEach(([k, v]) => {
-      const [rStr, cStr] = k.split(':');
-      const cIdx = parseInt(cStr, 10);
-      shifted[`${rStr}:${cIdx >= insertIdx ? cIdx + 1 : cIdx}`] = v;
-    });
-    state.sheetColors = shifted;
-  }
+  const handleAddCustomCategory = async (targetRowIdx = null, markFixed = false, explicitName = null) => {
+    const raw = explicitName !== null ? explicitName : prompt('Nombre del nuevo campo / persona (se creará una columna en tu Sheet):');
+    if (!raw || !raw.trim()) return;
+    const name = raw.trim();
 
-  const headerRange = `'${sheetEscaped}'!A1`;
-  await sheetsFetch(`/values/${encodeURIComponent(headerRange)}?valueInputOption=USER_ENTERED`, {
-    method: 'PUT',
-    body: JSON.stringify({ values: [headers] }),
-  });
-}
-
-async function addCustomCategory(targetRowIdx = null) {
-  const raw = prompt('Nombre del nuevo campo / persona (se creará una columna en tu Sheet):');
-  if (!raw || !raw.trim()) {
-    if (targetRowIdx !== null) renderApp();
-    return;
-  }
-  const name = raw.trim();
-  if (!getAllCategories().some(c => normCol(c) === normCol(name))) {
-    customCategories.push(name);
-    saveUserCustomCategories();
-  }
-  if (targetRowIdx !== null && state.rows[targetRowIdx]) {
-    state.rows[targetRowIdx].categoria = name;
-    state.rows[targetRowIdx].monto = lastAmounts[name] != null ? lastAmounts[name] : '';
-    renderApp();
-  } else {
-    addRow(name, 'pendiente');
-  }
-
-  try {
-    await ensureColumnInSheet(name);
-    showToast(`Columna "${name}" creada en Google Sheet ✅`);
-  } catch (e) {
-    console.warn('No se pudo crear columna aún:', e);
-    showToast(`Campo "${name}" agregado (se creará al guardar)`);
-  }
-}
-
-function payFixed(cat) {
-  const existingIdx = state.rows.findIndex(r => r.categoria === cat);
-  if (existingIdx >= 0) {
-    state.rows[existingIdx].estado = 'listo';
-    if (!state.rows[existingIdx].monto && lastAmounts[cat]) {
-      state.rows[existingIdx].monto = lastAmounts[cat];
+    let nextCustom = [...customCats];
+    if (!allCats.some(c => SC.normCol(c) === SC.normCol(name))) {
+      nextCustom.push(name);
+      setCustomCats(nextCustom);
+      localStorage.setItem(SC.userKeyFor(userEmail, 'custom_categories'), JSON.stringify(nextCustom));
     }
-    renderApp();
-  } else {
-    addRow(cat, 'listo');
-  }
-  showToast(`${labelOf(cat)} agregado como listo ✓`);
-}
 
-function removeRow(i) {
-  state.rows.splice(i, 1);
-  renderApp();
-}
-
-function updateRowField(i, field, value) {
-  if (field === 'categoria') {
-    if (value === '__nueva__') {
-      addCustomCategory(i);
-      return;
+    if (markFixed) {
+      const nextFixed = fixedCats.some(c => SC.normCol(c) === SC.normCol(name)) ? fixedCats : [...fixedCats, name];
+      setFixedCats(nextFixed);
+      localStorage.setItem(SC.userKeyFor(userEmail, 'fixed_cats'), JSON.stringify(nextFixed));
     }
-    const oldCat = state.rows[i].categoria;
-    const oldLast = lastAmounts[oldCat];
-    const curVal = parseFloat(state.rows[i].monto);
-    state.rows[i].categoria = value;
-    // Si estaba vacío o tenía el último monto de la categoría anterior, actualizar al de la nueva
-    if (!state.rows[i].monto || curVal === 0 || (oldLast != null && curVal === oldLast)) {
-      state.rows[i].monto = lastAmounts[value] != null ? lastAmounts[value] : '';
-    }
-  } else {
-    state.rows[i][field] = value;
-  }
-  renderApp();
-}
 
-function onMontoInput(i, value) {
-  state.rows[i].monto = value;
-  updateSummaryUI();
-}
-
-function onSueldoInput(value) {
-  state.sueldo = parseFloat(value) || 0;
-  updateSummaryUI();
-}
-
-function applyLast(i) {
-  const cat = state.rows[i].categoria;
-  if (lastAmounts[cat]) { state.rows[i].monto = lastAmounts[cat]; renderApp(); }
-}
-
-function setStatus(i, status) {
-  // Obligatorio: solo alterna entre 'listo' y 'pendiente' (nunca vacío)
-  state.rows[i].estado = status === 'listo' ? 'listo' : 'pendiente';
-  renderApp();
-}
-
-function applyAllLasts() {
-  if (state.rows.length === 0) {
-    const fixedCats = getFixedCategories();
-    if (fixedCats.length === 0) {
-      showToast('Primero configura tus pagos fijos 📌');
-      openFixedModal();
-      return;
-    }
-    // Si la quincena está vacía, cargar los pagos fijos con su último monto
-    fixedCats.forEach(cat => {
-      state.rows.push({
-        categoria: cat,
-        monto: lastAmounts[cat] != null ? lastAmounts[cat] : '',
+    if (targetRowIdx !== null) {
+      setRows(prev => prev.map((r, idx) => idx === targetRowIdx
+        ? { ...r, categoria: name, monto: lastAmounts[name] != null ? String(lastAmounts[name]) : '' }
+        : r));
+    } else if (!markFixed) {
+      setRows(prev => [...prev, {
+        id: `${name}-${Date.now()}`,
+        categoria: name,
+        monto: lastAmounts[name] != null ? String(lastAmounts[name]) : '',
         estado: 'pendiente',
-      });
-    });
-    renderApp();
-    showToast('Pagos fijos cargados con su último monto ↩');
-    return;
-  }
-
-  let updated = 0;
-  state.rows.forEach((r, i) => {
-    if (lastAmounts[r.categoria] != null) {
-      state.rows[i].monto = lastAmounts[r.categoria];
-      updated++;
+      }]);
     }
-  });
-  renderApp();
-  showToast(updated > 0 ? `Últimos montos aplicados (${updated}) ↩` : 'No hay últimos montos para estas categorías');
-}
 
-function calcTotal() {
-  return state.rows.reduce((s, r) => {
-    if (r.categoria === 'Dólares') return s;
-    return s + (parseFloat(r.monto) || 0);
-  }, 0);
-}
+    try {
+      setLoading(true);
+      await ensureColumnInSheet(name, sheetHeaders, colMap, sheetRows, sheetColors, sheetGid);
+      showToast(markFixed ? `Pago fijo "${name}" agregado 📌` : `Columna "${name}" creada en Google Sheet ✅`);
+    } catch (e) {
+      console.warn(e);
+      showToast(`Campo "${name}" agregado (se sincronizará al guardar)`);
+    } finally {
+      setLoading(false);
+    }
+  };
 
-function updateSummaryUI() {
-  const total = calcTotal();
-  const rest = state.sueldo - total;
-  const pct = state.sueldo > 0 ? Math.min(100, (total / state.sueldo) * 100) : 0;
+  const handleAddRow = (cat = null, defaultStatus = 'pendiente') => {
+    if (!cat && allCats.length === 0) {
+      handleAddCustomCategory(null, false);
+      return;
+    }
+    const categoria = cat || allCats[0];
+    const monto = lastAmounts[categoria] != null ? String(lastAmounts[categoria]) : '';
+    const estado = defaultStatus === 'listo' ? 'listo' : 'pendiente';
+    setRows(prev => [...prev, { id: `${categoria}-${Date.now()}-${Math.random()}`, categoria, monto, estado }]);
+  };
 
-  const restEl = document.getElementById('summary-restante');
-  const totalEl = document.getElementById('summary-total');
-  const fillEl = document.getElementById('summary-fill');
-  const pctEl = document.getElementById('summary-pct');
+  const handlePayFixed = cat => {
+    const idx = rows.findIndex(r => r.categoria === cat);
+    if (idx >= 0) {
+      setRows(prev => prev.map((r, i) => i === idx
+        ? { ...r, estado: 'listo', monto: (!r.monto && lastAmounts[cat] != null) ? String(lastAmounts[cat]) : r.monto }
+        : r));
+    } else {
+      handleAddRow(cat, 'listo');
+    }
+    showToast(`${SC.labelOf(cat)} agregado como listo ✓`);
+  };
 
-  if (restEl) {
-    restEl.textContent = `RD$ ${fmt(rest)}`;
-    restEl.className = `hero-val ${rest >= 0 ? 'val-green' : 'val-red'}`;
-  }
-  if (totalEl) totalEl.textContent = `RD$ ${fmt(total)}`;
-  if (fillEl) {
-    fillEl.style.width = `${pct}%`;
-    fillEl.className = `progress-fill ${rest < 0 ? 'over' : ''}`;
-  }
-  if (pctEl) pctEl.textContent = `${Math.round(pct)}% usado`;
-}
+  const handleApplyAllLasts = () => {
+    if (rows.length === 0) {
+      if (activeFixedCats.length === 0) {
+        showToast('Primero configura tus pagos fijos 📌');
+        setModal('fixed');
+        return;
+      }
+      setRows(activeFixedCats.map(cat => ({
+        id: `${cat}-${Date.now()}-${Math.random()}`,
+        categoria: cat,
+        monto: lastAmounts[cat] != null ? String(lastAmounts[cat]) : '',
+        estado: 'pendiente',
+      })));
+      showToast('Pagos fijos cargados con su último monto ↩');
+      return;
+    }
+    let updated = 0;
+    setRows(prev => prev.map(r => {
+      if (lastAmounts[r.categoria] != null) {
+        updated++;
+        return { ...r, monto: String(lastAmounts[r.categoria]) };
+      }
+      return r;
+    }));
+    showToast(updated > 0 ? `Últimos montos aplicados (${updated}) ↩` : 'No hay últimos montos para estas categorías');
+  };
 
-// ══════════════════════════════════════════════
-// RENDER PRINCIPAL
-// ══════════════════════════════════════════════
-function renderApp() {
-  const app = document.getElementById('app-screen');
-  if (!app || app.classList.contains('hidden')) return;
+  const handleSaveToSheet = async () => {
+    if (saving) return;
+    if (rows.some(r => r.estado !== 'listo' && r.estado !== 'pendiente')) {
+      showToast('Selecciona Listo o Pendiente en todos los pagos', 'error');
+      return;
+    }
+    setSaving(true);
+    setLoading(true);
+    try {
+      let curHeaders = sheetHeaders;
+      let curMap = colMap;
+      let curRows = sheetRows;
+      let curColors = sheetColors;
+      for (const r of rows) {
+        if (r.categoria) {
+          const updated = await ensureColumnInSheet(r.categoria, curHeaders, curMap, curRows, curColors, sheetGid);
+          curHeaders = updated.headers;
+          curMap = updated.map;
+          curRows = updated.rows;
+          curColors = updated.colors;
+        }
+      }
 
-  const total = calcTotal();
-  const rest = state.sueldo - total;
-  const pct = state.sueldo > 0 ? Math.min(100, (total / state.sueldo) * 100) : 0;
-  const isCurrentPeriod = state.period.date === getCurrentPeriod().date;
+      const colCount = Math.max((curHeaders || SC.SHEET_COLUMNS).length, Object.keys(curMap || {}).length);
+      const rowData = new Array(colCount).fill(null);
+      rowData[0] = period.date;
 
-  const fixedCats = getFixedCategories();
-  // Calcular estado de los pagos fijos
-  const fixedStatus = fixedCats.map(cat => {
-    const row = state.rows.find(r => r.categoria === cat);
+      allCats.forEach(cat => {
+        const idx = SC.getColIdx(cat, curMap);
+        if (idx >= 0) rowData[idx] = '';
+      });
+
+      const cellStatuses = {};
+      rows.forEach(r => {
+        const colIdx = SC.getColIdx(r.categoria, curMap);
+        const val = parseFloat(r.monto);
+        if (colIdx >= 0 && !isNaN(val) && val > 0) {
+          rowData[colIdx] = (parseFloat(rowData[colIdx]) || 0) + val;
+          cellStatuses[colIdx] = r.estado === 'pendiente' ? 'pendiente' : 'listo';
+        }
+      });
+
+      const totalVal = rows.reduce((s, r) => r.categoria === 'Dólares' ? s : s + (parseFloat(r.monto) || 0), 0);
+      const totalIdx = SC.getColIdx('Total Gastos', curMap);
+      const sueldoIdx = SC.getColIdx('Sueldo Quincenal', curMap);
+      const restIdx = SC.getColIdx('Restante', curMap);
+      const notasIdx = SC.getColIdx('Notas', curMap);
+      if (totalIdx >= 0) rowData[totalIdx] = totalVal;
+      if (sueldoIdx >= 0) rowData[sueldoIdx] = parseFloat(sueldo) || 0;
+      if (restIdx >= 0) rowData[restIdx] = (parseFloat(sueldo) || 0) - totalVal;
+      if (notasIdx >= 0) rowData[notasIdx] = notas;
+
+      const sheetEscaped = config.SHEET_NAME.replace(/'/g, "''");
+      const colARange = `'${sheetEscaped}'!A:A`;
+      const readRes = await SC.sheetsFetch(config.SHEET_ID, `/values/${encodeURIComponent(colARange)}?valueRenderOption=UNFORMATTED_VALUE`);
+      const colA = (readRes.result.values || []).map(r => r[0] || '');
+      let targetRow = -1;
+      colA.forEach((val, i) => {
+        if (i > 0 && SC.sameQuincena(SC.parseSheetDate(val), period.date)) targetRow = i + 1;
+      });
+
+      if (targetRow > 0) {
+        await SC.sheetsFetch(config.SHEET_ID, `/values/${encodeURIComponent(`'${sheetEscaped}'!A${targetRow}`)}?valueInputOption=USER_ENTERED`, {
+          method: 'PUT',
+          body: JSON.stringify({ values: [rowData] }),
+        });
+      } else {
+        const appendRes = await SC.sheetsFetch(config.SHEET_ID, `/values/${encodeURIComponent(colARange)}:append?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS`, {
+          method: 'POST',
+          body: JSON.stringify({ values: [rowData.map(v => v === null ? '' : v)] }),
+        });
+        const m = (appendRes.result?.updates?.updatedRange || '').match(/![A-Z]+(\d+)/);
+        if (m) targetRow = parseInt(m[1], 10);
+      }
+
+      if (targetRow > 0 && sheetGid != null) {
+        const requests = [];
+        if (targetRow > 2) {
+          requests.push({
+            copyPaste: {
+              source: { sheetId: sheetGid, startRowIndex: targetRow - 2, endRowIndex: targetRow - 1, startColumnIndex: 0, endColumnIndex: colCount },
+              destination: { sheetId: sheetGid, startRowIndex: targetRow - 1, endRowIndex: targetRow, startColumnIndex: 0, endColumnIndex: colCount },
+              pasteType: 'PASTE_FORMAT',
+            },
+          });
+        }
+        allCats.forEach(cat => {
+          const cIdx = SC.getColIdx(cat, curMap);
+          if (cIdx < 0) return;
+          const st = cellStatuses[cIdx];
+          const cellFmt = st
+            ? { backgroundColor: st === 'listo' ? { red: 0.82, green: 0.96, blue: 0.87 } : { red: 1.0, green: 0.94, blue: 0.76 } }
+            : {};
+          requests.push({
+            repeatCell: {
+              range: { sheetId: sheetGid, startRowIndex: targetRow - 1, endRowIndex: targetRow, startColumnIndex: cIdx, endColumnIndex: cIdx + 1 },
+              cell: { userEnteredFormat: cellFmt },
+              fields: 'userEnteredFormat.backgroundColor',
+            },
+          });
+        });
+        if (requests.length > 0) {
+          await SC.sheetsFetch(config.SHEET_ID, ':batchUpdate', {
+            method: 'POST',
+            body: JSON.stringify({ requests }),
+          });
+        }
+      }
+
+      const refreshed = await fetchSheetData(config.SHEET_ID, config.SHEET_NAME, userEmail, fixedCats, customCats);
+      setSheetHeaders(refreshed.headers);
+      setColMap(refreshed.parsedMap);
+      setSheetRows(refreshed.dataRows);
+      setSheetGid(refreshed.nextGid);
+      setSheetColors(refreshed.nextColors);
+      setCustomCats(refreshed.nextCustom);
+      setLastAmounts(refreshed.nextLast);
+      showToast('✅ Guardado con colores en Sheet');
+    } catch (e) {
+      if (e.status === 401) { SC.clearTokenData(); SC.startRedirectSignIn(config.CLIENT_ID); return; }
+      console.error(e);
+      showToast('Error al guardar. Verifica permisos.', 'error');
+    } finally {
+      setSaving(false);
+      setLoading(false);
+    }
+  };
+
+  const handleRenameColumn = async (colIdx, newName) => {
+    const cleanNew = (newName || '').trim();
+    if (!cleanNew) { showToast('El nombre no puede estar vacío', 'error'); return; }
+    const headers = [...(sheetHeaders || SC.SHEET_COLUMNS)];
+    const oldName = String(headers[colIdx] || '').trim();
+    if (oldName === cleanNew) { showToast('Sin cambios'); return; }
+
+    setLoading(true);
+    try {
+      headers[colIdx] = cleanNew;
+      const sheetEscaped = config.SHEET_NAME.replace(/'/g, "''");
+      await SC.sheetsFetch(config.SHEET_ID, `/values/${encodeURIComponent(`'${sheetEscaped}'!A1`)}?valueInputOption=USER_ENTERED`, {
+        method: 'PUT',
+        body: JSON.stringify({ values: [headers] }),
+      });
+
+      const oldNorm = SC.normCol(oldName);
+      let nextCustom = customCats.map(c => SC.normCol(c) === oldNorm ? cleanNew : c);
+      if (!fixedCats.some(c => SC.normCol(c) === oldNorm) && !nextCustom.some(c => SC.normCol(c) === SC.normCol(cleanNew))) {
+        nextCustom.push(cleanNew);
+      }
+      setCustomCats(nextCustom);
+      localStorage.setItem(SC.userKeyFor(userEmail, 'custom_categories'), JSON.stringify(nextCustom));
+
+      if (fixedCats.some(c => SC.normCol(c) === oldNorm)) {
+        const nextFixed = fixedCats.map(c => SC.normCol(c) === oldNorm ? cleanNew : c);
+        setFixedCats(nextFixed);
+        localStorage.setItem(SC.userKeyFor(userEmail, 'fixed_cats'), JSON.stringify(nextFixed));
+      }
+
+      setRows(prev => prev.map(r => SC.normCol(r.categoria) === oldNorm ? { ...r, categoria: cleanNew } : r));
+      if (lastAmounts[oldName] != null) {
+        const nextLast = { ...lastAmounts, [cleanNew]: lastAmounts[oldName] };
+        delete nextLast[oldName];
+        setLastAmounts(nextLast);
+        localStorage.setItem(SC.userKeyFor(userEmail, 'last_amounts'), JSON.stringify(nextLast));
+      }
+
+      setSheetHeaders(headers);
+      setColMap(SC.buildColMap(headers));
+      showToast(`Renombrado a "${cleanNew}" ✅`);
+    } catch (e) {
+      showToast(e?.result?.error?.message || 'Error al renombrar columna', 'error');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleDeleteColumn = async colIdx => {
+    const headers = sheetHeaders || SC.SHEET_COLUMNS;
+    const colName = headers[colIdx] || `Columna ${colIdx + 1}`;
+    if (!confirm(`¿Eliminar la columna "${colName}" de tu Google Sheet? Esta acción borra toda esa columna.`)) return;
+    if (sheetGid == null) { showToast('No se encontró el ID de la pestaña', 'error'); return; }
+
+    setLoading(true);
+    try {
+      await SC.sheetsFetch(config.SHEET_ID, ':batchUpdate', {
+        method: 'POST',
+        body: JSON.stringify({
+          requests: [{
+            deleteDimension: { range: { sheetId: sheetGid, dimension: 'COLUMNS', startIndex: colIdx, endIndex: colIdx + 1 } },
+          }],
+        }),
+      });
+      const n = SC.normCol(colName);
+      const nextCustom = customCats.filter(c => SC.normCol(c) !== n);
+      const nextFixed = fixedCats.filter(c => SC.normCol(c) !== n);
+      setCustomCats(nextCustom);
+      setFixedCats(nextFixed);
+      localStorage.setItem(SC.userKeyFor(userEmail, 'custom_categories'), JSON.stringify(nextCustom));
+      localStorage.setItem(SC.userKeyFor(userEmail, 'fixed_cats'), JSON.stringify(nextFixed));
+      setRows(prev => prev.filter(r => SC.normCol(r.categoria) !== n));
+      const nextLast = { ...lastAmounts };
+      delete nextLast[colName];
+      setLastAmounts(nextLast);
+      localStorage.setItem(SC.userKeyFor(userEmail, 'last_amounts'), JSON.stringify(nextLast));
+
+      const refreshed = await fetchSheetData(config.SHEET_ID, config.SHEET_NAME, userEmail, nextFixed, nextCustom);
+      setSheetHeaders(refreshed.headers);
+      setColMap(refreshed.parsedMap);
+      setSheetRows(refreshed.dataRows);
+      setSheetColors(refreshed.nextColors);
+      showToast(`Columna "${colName}" eliminada ✅`);
+    } catch (e) {
+      showToast(e?.result?.error?.message || 'Error al eliminar columna', 'error');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // ── Datos calculados ─────────────────────────────────────────────
+  const total = useMemo(
+    () => rows.reduce((s, r) => r.categoria === 'Dólares' ? s : s + (parseFloat(r.monto) || 0), 0),
+    [rows]
+  );
+  const sueldoNum = parseFloat(sueldo) || 0;
+  const restante = sueldoNum - total;
+  const pct = sueldoNum > 0 ? Math.min(100, (total / sueldoNum) * 100) : 0;
+
+  const fixedStatus = useMemo(() => activeFixedCats.map(cat => {
+    const row = rows.find(r => r.categoria === cat);
     const isDone = Boolean(row && row.estado === 'listo' && parseFloat(row.monto) > 0);
     return { cat, row, isDone, last: lastAmounts[cat] };
-  });
-  const pendingCount = fixedStatus.filter(f => !f.isDone).length;
-  const doneCount = fixedStatus.length - pendingCount;
+  }), [activeFixedCats, rows, lastAmounts]);
 
-  const fixedHTML = fixedStatus.map(f => `
-    <div class="fixed-card ${f.isDone ? 'is-done' : 'is-pending'}">
-      <div class="fixed-info">
-        <div class="fixed-name">${escapeHTML(labelOf(f.cat))}</div>
-        <div class="fixed-last">Último: ${f.last != null ? `RD$ ${fmt(f.last)}` : '—'}</div>
-      </div>
-      ${f.isDone
-        ? `<span class="fixed-done-tag">✓ Listo</span>`
-        : `<button class="btn-pay-fixed" onclick="payFixed('${jsArg(f.cat)}')">+ Pagar</button>`
-      }
-    </div>
-  `).join('');
-
-  const varCats = getVariableCategories();
-  const rowsHTML = state.rows.map((r, i) => {
-    const last = lastAmounts[r.categoria];
-    const isFixed = fixedCats.includes(r.categoria);
-    const curEstado = r.estado === 'listo' ? 'listo' : 'pendiente';
-    return `
-    <div class="expense-row ${curEstado === 'listo' ? 'is-listo' : ''}">
-      <div class="row-main">
-        <div>
-          <select onchange="updateRowField(${i},'categoria',this.value)">
-            ${fixedCats.length > 0 ? `<optgroup label="Pagos fijos">
-              ${fixedCats.map(c => `<option value="${escapeHTML(c)}" ${c === r.categoria ? 'selected' : ''}>${escapeHTML(labelOf(c))}</option>`).join('')}
-            </optgroup>` : ''}
-            <optgroup label="Variables / Personalizados">
-              ${varCats.map(c => `<option value="${escapeHTML(c)}" ${c === r.categoria ? 'selected' : ''}>${escapeHTML(labelOf(c))}</option>`).join('')}
-            </optgroup>
-            <option value="__nueva__">+ Nuevo campo / columna…</option>
-          </select>
-        </div>
-        <div>
-          <input type="number" step="0.01" value="${r.monto}" placeholder="${last ? fmt(last) : '0.00'}"
-            oninput="onMontoInput(${i}, this.value)" />
-          ${last != null ? `<div class="last-hint" onclick="applyLast(${i})">↩ Último: ${fmt(last)}</div>` : ''}
-        </div>
-        <button class="btn-delete" title="Eliminar" onclick="removeRow(${i})">×</button>
-      </div>
-      <div class="row-footer">
-        <span class="row-tag">${isFixed ? '📌 Fijo' : '🔀 Variable'}</span>
-        <div class="row-status">
-          <button class="status-pill ${curEstado === 'listo' ? 'active-listo' : ''}" onclick="setStatus(${i},'listo')">✓ Listo</button>
-          <button class="status-pill ${curEstado === 'pendiente' ? 'active-pendiente' : ''}" onclick="setStatus(${i},'pendiente')">⏳ Pendiente</button>
-        </div>
-      </div>
-    </div>`;
-  }).join('');
-
-  const quickVarHTML = varCats.map(c => `
-    <button class="quick-btn" onclick="addRow('${jsArg(c)}')">
-      <span class="qcat">${escapeHTML(labelOf(c))}</span>
-      <span class="qamt">${lastAmounts[c] != null ? `${c === 'Dólares' ? 'USD' : 'RD$'} ${fmt(lastAmounts[c])}` : 'Sin monto previo'}</span>
-    </button>`).join('') + `
-    <button class="quick-btn" style="border-style:dashed;border-color:var(--primary)" onclick="addCustomCategory()">
-      <span class="qcat" style="color:#a5b4fc">+ Nuevo campo</span>
-      <span class="qamt">Crea columna en Sheet</span>
-    </button>`;
-
-  // Tabla 1: Detalle de lo agregado en la quincena actual
-  const detailTableRows = state.rows.map(r => {
-    const amt = parseFloat(r.monto) || 0;
-    const last = lastAmounts[r.categoria];
-    let diffHTML = '<span class="diff-eq">—</span>';
-    if (last != null && amt > 0) {
-      const diff = amt - last;
-      if (Math.abs(diff) < 0.01) diffHTML = '<span class="diff-eq">= igual</span>';
-      else if (diff > 0) diffHTML = `<span class="diff-up">+${fmt(diff)}</span>`;
-      else diffHTML = `<span class="diff-down">${fmt(diff)}</span>`;
-    }
-    return `
-      <tr>
-        <td><strong>${labelOf(r.categoria)}</strong></td>
-        <td class="text-right">${r.categoria === 'Dólares' ? 'USD' : 'RD$'} ${fmt(amt)}</td>
-        <td class="text-right">${diffHTML}</td>
-      </tr>
-    `;
-  }).join('');
-
-  // Tabla 2: Histórico de quincenas guardadas en el Sheet (últimas 10, más reciente arriba)
-  const historyEntries = [];
-  if (Array.isArray(state.sheetRows)) {
-    state.sheetRows.forEach(row => {
-      const dStr = parseSheetDate(row[0]);
+  const historyEntries = useMemo(() => {
+    const list = [];
+    if (!Array.isArray(sheetRows)) return list;
+    sheetRows.forEach(row => {
+      const dStr = SC.parseSheetDate(row[0]);
       if (!/^\d{4}-\d{2}-\d{2}$/.test(dStr)) return;
       const items = [];
       let rowSum = 0;
-      getAllCategories().forEach(col => {
-        const idx = getColIdx(col);
-        const val = idx >= 0 ? parseNumeric(row[idx]) : NaN;
+      allCats.forEach(col => {
+        const idx = SC.getColIdx(col, colMap);
+        const val = idx >= 0 ? SC.parseNumeric(row[idx]) : NaN;
         if (!isNaN(val) && val > 0) {
           items.push({ cat: col, val });
           if (col !== 'Dólares') rowSum += val;
         }
       });
-      if (items.length > 0) {
-        historyEntries.push({ date: dStr, items, total: rowSum });
-      }
+      if (items.length > 0) list.push({ date: dStr, items, total: rowSum });
     });
-  }
-  const recentHistory = historyEntries.slice(-10);
-  const historyRowsHTML = recentHistory.map(h => {
-    const isActive = sameQuincena(h.date, state.period.date);
-    const chips = h.items.map(it =>
-      `<span class="chip-mini">${labelOf(it.cat)}: ${fmt(it.val)}</span>`
-    ).join('');
-    return `
-      <tr class="clickable ${isActive ? 'active-period' : ''}" onclick="jumpToDate('${h.date}')">
-        <td style="white-space:nowrap"><strong>${h.date}</strong></td>
-        <td>${chips}</td>
-        <td class="text-right" style="white-space:nowrap"><strong>RD$ ${fmt(h.total)}</strong></td>
-      </tr>
-    `;
-  }).join('');
+    return list;
+  }, [sheetRows, allCats, colMap]);
 
-  const hasFixedSueldo = localStorage.getItem(userKey('default_sueldo')) !== null || (isOwner() && state.sueldo > 0);
-  const hasFixedCats = fixedStatus.length > 0;
-  const hasAnySavedRow = Array.isArray(state.sheetRows) && state.sheetRows.length > 0;
-  const hideOnboarding = localStorage.getItem(userKey('hide_onboarding')) === '1';
-  const showOnboarding = !hideOnboarding && (!hasFixedSueldo || !hasFixedCats) && !hasAnySavedRow;
+  // Exportar WhatsApp / CSV
+  const handleCopySummary = () => {
+    const lines = [
+      `💸 *Pagos — ${period.label}*`,
+      ...rows.map(r => `• ${SC.labelOf(r.categoria)}: ${r.categoria === 'Dólares' ? 'USD' : 'RD$'} ${SC.fmt(parseFloat(r.monto) || 0)} (${r.estado === 'listo' ? '✓ Listo' : '⏳ Pendiente'})`),
+      `─────────────`,
+      `Total: RD$ ${SC.fmt(total)}`,
+      `Restante: RD$ ${SC.fmt(restante)}`,
+    ];
+    navigator.clipboard?.writeText(lines.join('\n')).then(
+      () => showToast('Resumen copiado para WhatsApp 📋'),
+      () => showToast('No se pudo copiar al portapapeles', 'error')
+    );
+  };
 
-  app.innerHTML = `
-    ${state.sheetError ? `
-      <div style="background:var(--danger-soft);border:1px solid rgba(239,68,68,0.4);color:#fca5a5;border-radius:12px;padding:10px 12px;margin-bottom:12px;font-size:12px;display:flex;align-items:center;justify-content:space-between;gap:8px">
-        <span>⚠️ <strong>Error de sincronización:</strong> ${escapeHTML(state.sheetError)}</span>
-        <button class="btn-secondary" style="padding:4px 10px;font-size:11px" onclick="onSignedIn()">🔄 Reintentar</button>
-      </div>
-    ` : ''}
-    ${showOnboarding ? `
-      <div class="onboarding-card">
-        <div class="onboarding-head">
-          <h3>👋 Primeros pasos</h3>
-          <button type="button" onclick="dismissOnboarding()" style="background:none;border:none;color:var(--muted);font-size:11px;cursor:pointer">Ocultar ✕</button>
-        </div>
-        <div class="onboarding-steps">
-          <div class="onboarding-step ${hasFixedSueldo ? 'done' : ''}">
-            <span>${hasFixedSueldo ? '✅' : '1.'} Escribe tu sueldo abajo y toca <strong>📌 Fijar</strong></span>
-          </div>
-          <div class="onboarding-step ${hasFixedCats ? 'done' : ''}">
-            <span>${hasFixedCats ? '✅' : '2.'} Configura tus pagos fijos</span>
-            ${!hasFixedCats ? `<button type="button" class="btn-pay-fixed" onclick="openFixedModal()">+ Configurar</button>` : ''}
-          </div>
-          <div class="onboarding-step">
-            <span>3. Agrega tus pagos, marca <strong>Listo/Pendiente</strong> y toca <strong>💾 Guardar</strong></span>
-          </div>
-        </div>
-      </div>
-    ` : ''}
-    <!-- Selector de quincena -->
-    <div id="period-bar">
-      <button class="btn-period" onclick="shiftPeriod(-1)" title="Quincena anterior">◀</button>
-      <div class="period-center">
-        <span id="period-label">${state.period.label}</span>
-        ${!isCurrentPeriod ? `<button class="btn-today" onclick="goToToday()">Hoy</button>` : ''}
-      </div>
-      <button class="btn-period" onclick="shiftPeriod(1)" title="Quincena siguiente">▶</button>
-    </div>
+  const handleDownloadCSV = () => {
+    const csvRows = [
+      ['Quincena', 'Concepto', 'Monto', 'Estado'],
+      ...rows.map(r => [period.date, SC.labelOf(r.categoria), r.monto || 0, r.estado]),
+      [period.date, 'TOTAL', total, ''],
+      [period.date, 'RESTANTE', restante, ''],
+    ];
+    const csvContent = csvRows.map(r => r.map(v => `"${String(v).replace(/"/g, '""')}"`).join(',')).join('\n');
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `pagos-${period.date}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+    showToast('CSV descargado ⬇');
+  };
 
-    <!-- Resumen financiero -->
-    <div id="summary-card">
-      <div class="summary-hero">
-        <div>
-          <div class="hero-label">Restante disponible</div>
-          <div id="summary-restante" class="hero-val ${rest >= 0 ? 'val-green' : 'val-red'}">RD$ ${fmt(rest)}</div>
-        </div>
-        <div style="text-align:right">
-          <span class="badge-count ${pendingCount === 0 ? 'done' : 'pending'}">
-            ${pendingCount === 0 ? '✓ Fijos completos' : `${pendingCount} fijos pendientes`}
-          </span>
-        </div>
+  // ── Render ───────────────────────────────────────────────────────
+  return html`
+    <div id="topbar">
+      <div class="brand">
+        <img src="icons/icon-192.png" alt="Logo" class="brand-icon" style=${{ objectFit: 'cover' }} />
+        <h1>Pagos <span>Recurrentes</span></h1>
       </div>
-
-      <div class="summary-grid">
-        <div class="summary-stat">
-          <div style="display:flex;align-items:center;justify-content:space-between;gap:4px">
-            <span class="stat-label">Sueldo quincenal</span>
-            <button type="button" onclick="fixDefaultSueldo()" title="Fijar este monto como sueldo por defecto" style="background:var(--primary-soft);border:1px solid rgba(99,102,241,0.3);color:#a5b4fc;font-size:10px;font-weight:600;padding:2px 6px;border-radius:6px;cursor:pointer;white-space:nowrap;flex-shrink:0">📌 Fijar</button>
-          </div>
-          <input class="sueldo-input" type="number" value="${state.sueldo}" oninput="onSueldoInput(this.value)" />
-        </div>
-        <div class="summary-stat">
-          <span class="stat-label">Total pagos</span>
-          <span id="summary-total" class="stat-val val-white">RD$ ${fmt(total)}</span>
-        </div>
-      </div>
-
-      <div class="progress-bar">
-        <div id="summary-fill" class="progress-fill ${rest < 0 ? 'over' : ''}" style="width:${pct}%"></div>
-      </div>
-      <div class="progress-labels">
-        <span>RD$ 0</span>
-        <span id="summary-pct">${Math.round(pct)}% usado</span>
-        <span>RD$ ${fmt(state.sueldo)}</span>
-      </div>
-    </div>
-
-    <!-- Listado de Pagos Fijos Pendientes -->
-    <div class="section-header">
-      <div class="section-title">📌 Pagos fijos pendientes</div>
-      <div style="display:flex;align-items:center;gap:6px">
-        ${fixedStatus.length > 0 ? `<span class="badge-count ${pendingCount === 0 ? 'done' : 'pending'}">${doneCount}/${fixedStatus.length} listos</span>` : ''}
-        <button type="button" onclick="openFixedModal()" style="background:var(--primary-soft);border:1px solid rgba(99,102,241,0.35);color:#a5b4fc;font-size:11px;font-weight:600;padding:3px 9px;border-radius:99px;cursor:pointer">
-          ${fixedStatus.length > 0 ? '⚙️ Editar fijos' : '+ Poner pagos fijos'}
+      <div id="user-info" style=${{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+        <button type="button" class="btn-theme" onClick=${() => setTheme(t => t === 'dark' ? 'light' : 'dark')} title="Cambiar tema">
+          ${theme === 'dark' ? '☀️' : '🌙'}
         </button>
-      </div>
-    </div>
-    ${fixedStatus.length > 0
-      ? `<div id="fixed-list">${fixedHTML}</div>`
-      : `<div style="text-align:center;color:var(--muted);padding:16px 12px;font-size:12px;background:var(--surface);border:1px dashed var(--border);border-radius:14px;margin-bottom:14px;">
-           No tienes pagos fijos configurados todavía.
-           <div style="margin-top:8px">
-             <button class="btn-primary" style="display:inline-flex;width:auto;padding:7px 14px;font-size:12px" onclick="openFixedModal()">📌 Poner pagos fijos</button>
-           </div>
-         </div>`
-    }
-
-    <!-- Pagos recurrentes de la quincena -->
-    <div class="section-header">
-      <div class="section-title">💳 Pagos recurrentes</div>
-      <span class="badge-count">${state.rows.length} ítems</span>
-    </div>
-    <div id="rows-list">
-      ${rowsHTML || '<div style="text-align:center;color:var(--muted);padding:24px 12px;font-size:13px;background:var(--surface);border:1px dashed var(--border);border-radius:14px;">No hay pagos agregados en esta quincena.<br>Toca <strong>+ Pagar</strong> arriba en tus pagos fijos o <strong>+ Agregar</strong> abajo.</div>'}
-    </div>
-
-    <!-- Otros pagos variables -->
-    <div id="quick-add">
-      <div class="section-title" style="margin:0">🔀 Otros pagos (Variables)</div>
-      <div id="quick-grid">${quickVarHTML}</div>
-    </div>
-
-    <!-- Notas -->
-    <div class="section-header">
-      <div class="section-title">📝 Notas</div>
-    </div>
-    <textarea id="notes-area" rows="2" placeholder="Ej: Tarjeta incluye 15 USD…"
-      oninput="state.notas=this.value">${state.notas}</textarea>
-
-    <!-- Tablita de lo agregado en esta quincena -->
-    <div class="section-header">
-      <div class="section-title">📋 Resumen de esta quincena</div>
-      <span class="badge-count">${state.period.label}</span>
-    </div>
-    <div class="history-card">
-      <div class="history-scroll">
-        <table class="history-table">
-          <thead>
-            <tr>
-              <th>Concepto</th>
-              <th class="text-right">Monto</th>
-              <th class="text-right">vs Último</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${detailTableRows || '<tr><td colspan="3" style="text-align:center;color:var(--muted);padding:16px">No hay pagos registrados en esta quincena.</td></tr>'}
-          </tbody>
-          ${state.rows.length > 0 ? `
-          <tfoot>
-            <tr>
-              <td>Total</td>
-              <td class="text-right">RD$ ${fmt(total)}</td>
-              <td class="text-right ${rest >= 0 ? 'val-green' : 'val-red'}">Rest: ${fmt(rest)}</td>
-            </tr>
-          </tfoot>` : ''}
-        </table>
+        ${screen === 'app' && html`
+          <button id="btn-help" type="button" onClick=${() => setModal('help')} class="btn-top-sync" title="Cómo funciona la app">❓ Ayuda</button>
+          <button id="btn-sync-all" type="button" onClick=${handleSyncAll} class="btn-top-sync" title="Sincronizar todo">🔄 Sincronizar</button>
+          <button id="btn-cols-menu" type="button" onClick=${() => setModal('cols')} class="btn-top-cols" title="Gestionar columnas">⚙️ Columnas</button>
+          <button id="btn-open-sheet" type="button" onClick=${() => setModal('sheet')} class="btn-top-sheet" title="Ver hoja aquí">📊 Sheet</button>
+          ${user?.picture && html`<img id="user-avatar" src=${user.picture} alt="" onError=${e => { e.currentTarget.style.display = 'none'; }} />`}
+          <span id="user-name" style=${{ fontSize: '12px', color: 'var(--muted)', fontWeight: 500 }}>${user?.given_name || user?.name || ''}</span>
+          <button id="btn-signout" onClick=${handleSignOut}>Salir</button>
+        `}
       </div>
     </div>
 
-    <!-- Tablita histórica de quincenas anteriores -->
-    <div class="section-header">
-      <div class="section-title">📅 Histórico de quincenas</div>
-      <span class="badge-count">${recentHistory.length} recientes</span>
-    </div>
-    <div class="history-card">
-      <div class="history-scroll">
-        <table class="history-table">
-          <thead>
-            <tr>
-              <th>Fecha</th>
-              <th>Qué se agregó</th>
-              <th class="text-right">Total</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${historyRowsHTML || '<tr><td colspan="3" style="text-align:center;color:var(--muted);padding:16px">Sin histórico disponible aún.</td></tr>'}
-          </tbody>
-        </table>
+    ${loading && html`
+      <div id="loading" class="show">
+        <div class="spinner"></div>
+        <span style=${{ fontSize: '13px', color: 'var(--muted)' }}>Sincronizando con Google Sheets…</span>
+      </div>
+    `}
+
+    <div id="toast" class=${toast.show ? `show ${toast.type}` : ''}>${toast.msg}</div>
+
+    ${screen === 'setup' && html`
+      <${SetupScreen}
+        config=${config}
+        onBack=${() => setScreen('auth')}
+        onSave=${nextCfg => {
+          localStorage.setItem('gcp_client_id', nextCfg.CLIENT_ID);
+          localStorage.setItem('sheet_id', nextCfg.SHEET_ID);
+          localStorage.setItem('sheet_name', nextCfg.SHEET_NAME);
+          setConfig(nextCfg);
+          setScreen('auth');
+          showToast('Configuración guardada ✅');
+        }}
+        onError=${msg => showToast(msg, 'error')}
+      />
+    `}
+
+    ${screen === 'auth' && html`
+      <div id="auth-screen">
+        <div class="auth-card">
+          <img src="icons/icon-192.png" alt="Logo" class="auth-logo" style=${{ objectFit: 'cover' }} />
+          <h2>Pagos Recurrentes</h2>
+          <p>Controla tus pagos fijos y variables por quincena, sincronizados directamente con tu Google Sheet.</p>
+          <div style=${{ textAlign: 'left', width: '100%', background: 'var(--surface-2)', border: '1px solid var(--border)', borderRadius: '12px', padding: '10px 12px', fontSize: '12px', color: 'var(--muted)', lineHeight: 1.65 }}>
+            <div>1. Inicia sesión con tu cuenta Google</div>
+            <div>2. Crea tu hoja en Drive en 1 clic (o conecta la tuya)</div>
+            <div>3. La app recuerda tus últimos montos automáticamente</div>
+          </div>
+          <button id="btn-signin" onClick=${handleSignIn}>
+            <${GoogleIcon} /> Continuar con Google
+          </button>
+          <button onClick=${() => setScreen('setup')} style=${{ background: 'none', border: 'none', color: 'var(--muted)', fontSize: '12px', cursor: 'pointer', textDecoration: 'underline' }}>
+            ⚙ Configurar Sheet / Client ID
+          </button>
+          <div style=${{ fontSize: '10px', color: 'var(--muted)', opacity: 0.6 }}>v46 · React 18</div>
+        </div>
+      </div>
+    `}
+
+    ${screen === 'choose' && html`
+      <${ChooseSheetScreen}
+        user=${user}
+        driveApiDisabled=${driveApiDisabled}
+        onCreateNew=${async () => {
+          setLoading(true);
+          try {
+            const newId = await SC.createCleanSpreadsheet();
+            localStorage.setItem(SC.userKeyFor(userEmail, 'sheet_id'), newId);
+            localStorage.setItem(SC.userKeyFor(userEmail, 'sheet_name'), 'Hoja 2');
+            await completeSignIn(newId, 'Hoja 2');
+            showToast('¡Hoja creada en tu Google Drive! ✅');
+          } catch (e) {
+            showToast(e.message || 'Error al crear la hoja', 'error');
+          } finally {
+            setLoading(false);
+          }
+        }}
+        onConnectExisting=${async (sid, sname) => {
+          if (!sid) { showToast('Pega el enlace o ID de tu hoja', 'error'); return; }
+          localStorage.setItem(SC.userKeyFor(userEmail, 'sheet_id'), sid);
+          localStorage.setItem(SC.userKeyFor(userEmail, 'sheet_name'), sname);
+          await completeSignIn(sid, sname);
+        }}
+        onSignOut=${handleSignOut}
+      />
+    `}
+
+    ${screen === 'app' && html`
+      <div id="app-screen">
+        ${sheetError && html`
+          <div style=${{ background: 'var(--danger-soft)', border: '1px solid rgba(239,68,68,0.4)', color: 'var(--danger)', borderRadius: '12px', padding: '10px 12px', marginBottom: '12px', fontSize: '12px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+            <span>⚠️ <strong>Error:</strong> ${sheetError}</span>
+            <button class="btn-secondary" style=${{ padding: '4px 10px', fontSize: '11px' }} onClick=${handleSyncAll}>🔄 Reintentar</button>
+          </div>
+        `}
+
+        <!-- Navegación por pestañas (React) -->
+        <div class="seg-tabs">
+          <button type="button" class=${`seg-tab ${activeTab === 'pagos' ? 'active' : ''}`} onClick=${() => setActiveTab('pagos')}>💳 Pagos</button>
+          <button type="button" class=${`seg-tab ${activeTab === 'analisis' ? 'active' : ''}`} onClick=${() => setActiveTab('analisis')}>📊 Análisis</button>
+          <button type="button" class=${`seg-tab ${activeTab === 'historico' ? 'active' : ''}`} onClick=${() => setActiveTab('historico')}>📅 Histórico</button>
+        </div>
+
+        <!-- Selector de quincena -->
+        <div id="period-bar">
+          <button class="btn-period" onClick=${() => handleShiftPeriod(-1)} title="Quincena anterior">◀</button>
+          <div class="period-center">
+            <span id="period-label">${period.label}</span>
+            ${period.date !== SC.getCurrentPeriod().date && html`
+              <button class="btn-today" onClick=${handleGoToToday}>Hoy</button>
+            `}
+          </div>
+          <button class="btn-period" onClick=${() => handleShiftPeriod(1)} title="Quincena siguiente">▶</button>
+        </div>
+
+        ${activeTab === 'pagos' && html`
+          <div class="tab-panel" key="tab-pagos">
+            ${!onboardingHidden && (!sueldoFixedFlag || fixedStatus.length === 0) && (!sheetRows || sheetRows.length === 0) && html`
+              <div class="onboarding-card">
+                <div class="onboarding-head">
+                  <h3>👋 Primeros pasos</h3>
+                  <button type="button" onClick=${() => { localStorage.setItem(SC.userKeyFor(userEmail, 'hide_onboarding'), '1'); setOnboardingHidden(true); }} style=${{ background: 'none', border: 'none', color: 'var(--muted)', fontSize: '11px', cursor: 'pointer' }}>Ocultar ✕</button>
+                </div>
+                <div class="onboarding-steps">
+                  <div class=${`onboarding-step ${sueldoFixedFlag ? 'done' : ''}`}>
+                    <span>${sueldoFixedFlag ? '✅' : '1.'} Escribe tu sueldo abajo y toca <strong>📌 Fijar</strong></span>
+                  </div>
+                  <div class=${`onboarding-step ${fixedStatus.length > 0 ? 'done' : ''}`}>
+                    <span>${fixedStatus.length > 0 ? '✅' : '2.'} Configura tus pagos fijos</span>
+                    ${fixedStatus.length === 0 && html`<button type="button" class="btn-pay-fixed" onClick=${() => setModal('fixed')}>+ Configurar</button>`}
+                  </div>
+                  <div class="onboarding-step">
+                    <span>3. Agrega tus pagos, marca <strong>Listo/Pendiente</strong> y toca <strong>💾 Guardar</strong></span>
+                  </div>
+                </div>
+              </div>
+            `}
+
+            <!-- Resumen financiero -->
+            <div id="summary-card">
+              <div class="summary-hero">
+                <div>
+                  <div class="hero-label">Restante disponible</div>
+                  <div id="summary-restante" class=${`hero-val ${restante >= 0 ? 'val-green' : 'val-red'}`}>RD$ ${SC.fmt(restante)}</div>
+                </div>
+                <div style=${{ textAlign: 'right' }}>
+                  <span class=${`badge-count ${fixedStatus.filter(f => !f.isDone).length === 0 ? 'done' : 'pending'}`}>
+                    ${fixedStatus.filter(f => !f.isDone).length === 0 ? '✓ Fijos completos' : `${fixedStatus.filter(f => !f.isDone).length} fijos pendientes`}
+                  </span>
+                </div>
+              </div>
+
+              <div class="summary-grid">
+                <div class="summary-stat">
+                  <div style=${{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '4px' }}>
+                    <span class="stat-label">Sueldo quincenal</span>
+                    <button type="button" onClick=${handleFixSueldo} title="Fijar sueldo por defecto" style=${{ background: 'var(--primary-soft)', border: '1px solid rgba(99,102,241,0.3)', color: '#a5b4fc', fontSize: '10px', fontWeight: 600, padding: '2px 6px', borderRadius: '6px', cursor: 'pointer', whiteSpace: 'nowrap', flexShrink: 0 }}>📌 Fijar</button>
+                  </div>
+                  <input class="sueldo-input" type="number" value=${sueldo} onInput=${e => setSueldo(e.target.value)} />
+                </div>
+                <div class="summary-stat">
+                  <span class="stat-label">Total pagos</span>
+                  <span id="summary-total" class="stat-val val-white">RD$ ${SC.fmt(total)}</span>
+                </div>
+              </div>
+
+              <div class="progress-bar">
+                <div id="summary-fill" class=${`progress-fill ${restante < 0 ? 'over' : ''}`} style=${{ width: `${pct}%` }}></div>
+              </div>
+              <div class="progress-labels">
+                <span>RD$ 0</span>
+                <span id="summary-pct">${Math.round(pct)}% usado</span>
+                <span>RD$ ${SC.fmt(sueldoNum)}</span>
+              </div>
+            </div>
+
+            <!-- Pagos fijos pendientes -->
+            <div class="section-header">
+              <div class="section-title">📌 Pagos fijos pendientes</div>
+              <div style=${{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                ${fixedStatus.length > 0 && html`
+                  <span class=${`badge-count ${fixedStatus.filter(f => !f.isDone).length === 0 ? 'done' : 'pending'}`}>
+                    ${fixedStatus.filter(f => f.isDone).length}/${fixedStatus.length} listos
+                  </span>
+                `}
+                <button type="button" onClick=${() => setModal('fixed')} style=${{ background: 'var(--primary-soft)', border: '1px solid rgba(99,102,241,0.35)', color: '#a5b4fc', fontSize: '11px', fontWeight: 600, padding: '3px 9px', borderRadius: '99px', cursor: 'pointer' }}>
+                  ${fixedStatus.length > 0 ? '⚙️ Editar fijos' : '+ Poner pagos fijos'}
+                </button>
+              </div>
+            </div>
+            ${fixedStatus.length > 0 ? html`
+              <div id="fixed-list">
+                ${fixedStatus.map(f => html`
+                  <div key=${f.cat} class=${`fixed-card ${f.isDone ? 'is-done' : 'is-pending'}`}>
+                    <div class="fixed-info">
+                      <div class="fixed-name">${SC.labelOf(f.cat)}</div>
+                      <div class="fixed-last">Último: ${f.last != null ? `RD$ ${SC.fmt(f.last)}` : '—'}</div>
+                    </div>
+                    ${f.isDone
+                      ? html`<span class="fixed-done-tag">✓ Listo</span>`
+                      : html`<button class="btn-pay-fixed" onClick=${() => handlePayFixed(f.cat)}>+ Pagar</button>`
+                    }
+                  </div>
+                `)}
+              </div>
+            ` : html`
+              <div style=${{ textAlign: 'center', color: 'var(--muted)', padding: '16px 12px', fontSize: '12px', background: 'var(--surface)', border: '1px dashed var(--border)', borderRadius: '14px', marginBottom: '14px' }}>
+                No tienes pagos fijos configurados todavía.
+                <div style=${{ marginTop: '8px' }}>
+                  <button class="btn-primary" style=${{ display: 'inline-flex', width: 'auto', padding: '7px 14px', fontSize: '12px' }} onClick=${() => setModal('fixed')}>📌 Poner pagos fijos</button>
+                </div>
+              </div>
+            `}
+
+            <!-- Pagos recurrentes -->
+            <div class="section-header">
+              <div class="section-title">💳 Pagos recurrentes</div>
+              <span class="badge-count">${rows.length} ítems</span>
+            </div>
+            <div id="rows-list">
+              ${rows.length === 0 ? html`
+                <div style=${{ textAlign: 'center', color: 'var(--muted)', padding: '24px 12px', fontSize: '13px', background: 'var(--surface)', border: '1px dashed var(--border)', borderRadius: '14px' }}>
+                  No hay pagos agregados en esta quincena.<br/>Toca <strong>+ Pagar</strong> arriba en tus pagos fijos o <strong>+ Agregar</strong> abajo.
+                </div>
+              ` : rows.map((r, i) => {
+                const last = lastAmounts[r.categoria];
+                const isFixed = activeFixedCats.includes(r.categoria);
+                const curEstado = r.estado === 'listo' ? 'listo' : 'pendiente';
+                return html`
+                  <div key=${r.id || i} class=${`expense-row ${curEstado === 'listo' ? 'is-listo' : ''}`}>
+                    <div class="row-main">
+                      <div>
+                        <select value=${r.categoria} onChange=${e => {
+                          const val = e.target.value;
+                          if (val === '__nueva__') { handleAddCustomCategory(i, false); return; }
+                          setRows(prev => prev.map((item, idx) => {
+                            if (idx !== i) return item;
+                            const oldLast = lastAmounts[item.categoria];
+                            const curVal = parseFloat(item.monto);
+                            const shouldFill = !item.monto || curVal === 0 || (oldLast != null && curVal === oldLast);
+                            return { ...item, categoria: val, monto: shouldFill && lastAmounts[val] != null ? String(lastAmounts[val]) : item.monto };
+                          }));
+                        }}>
+                          ${activeFixedCats.length > 0 && html`
+                            <optgroup label="Pagos fijos">
+                              ${activeFixedCats.map(c => html`<option key=${c} value=${c}>${SC.labelOf(c)}</option>`)}
+                            </optgroup>
+                          `}
+                          <optgroup label="Variables / Personalizados">
+                            ${varCats.map(c => html`<option key=${c} value=${c}>${SC.labelOf(c)}</option>`)}
+                          </optgroup>
+                          <option value="__nueva__">+ Nuevo campo / columna…</option>
+                        </select>
+                      </div>
+                      <div>
+                        <input
+                          type="number"
+                          step="0.01"
+                          value=${r.monto}
+                          placeholder=${last != null ? SC.fmt(last) : '0.00'}
+                          onInput=${e => {
+                            const val = e.target.value;
+                            setRows(prev => prev.map((item, idx) => idx === i ? { ...item, monto: val } : item));
+                          }}
+                        />
+                        ${last != null && html`
+                          <div class="last-hint" onClick=${() => setRows(prev => prev.map((item, idx) => idx === i ? { ...item, monto: String(last) } : item))}>
+                            ↩ Último: ${SC.fmt(last)}
+                          </div>
+                        `}
+                      </div>
+                      <button class="btn-delete" title="Eliminar" onClick=${() => setRows(prev => prev.filter((_, idx) => idx !== i))}>×</button>
+                    </div>
+                    <div class="row-footer">
+                      <span class="row-tag">${isFixed ? '📌 Fijo' : '🔀 Variable'}</span>
+                      <div class="row-status">
+                        <button class=${`status-pill ${curEstado === 'listo' ? 'active-listo' : ''}`} onClick=${() => setRows(prev => prev.map((item, idx) => idx === i ? { ...item, estado: 'listo' } : item))}>✓ Listo</button>
+                        <button class=${`status-pill ${curEstado === 'pendiente' ? 'active-pendiente' : ''}`} onClick=${() => setRows(prev => prev.map((item, idx) => idx === i ? { ...item, estado: 'pendiente' } : item))}>⏳ Pendiente</button>
+                      </div>
+                    </div>
+                  </div>
+                `;
+              })}
+            </div>
+
+            <!-- Otros pagos variables -->
+            <div id="quick-add">
+              <div class="section-title" style=${{ margin: 0 }}>🔀 Otros pagos (Variables)</div>
+              <div id="quick-grid">
+                ${varCats.map(c => html`
+                  <button key=${c} class="quick-btn" onClick=${() => handleAddRow(c)}>
+                    <span class="qcat">${SC.labelOf(c)}</span>
+                    <span class="qamt">${lastAmounts[c] != null ? `${c === 'Dólares' ? 'USD' : 'RD$'} ${SC.fmt(lastAmounts[c])}` : 'Sin monto previo'}</span>
+                  </button>
+                `)}
+                <button class="quick-btn" style=${{ borderStyle: 'dashed', borderColor: 'var(--primary)' }} onClick=${() => handleAddCustomCategory(null, false)}>
+                  <span class="qcat" style=${{ color: '#a5b4fc' }}>+ Nuevo campo</span>
+                  <span class="qamt">Crea columna en Sheet</span>
+                </button>
+              </div>
+            </div>
+
+            <!-- Notas -->
+            <div class="section-header">
+              <div class="section-title">📝 Notas</div>
+            </div>
+            <textarea id="notes-area" rows="2" placeholder="Ej: Tarjeta incluye 15 USD…" value=${notas} onInput=${e => setNotas(e.target.value)}></textarea>
+
+            <!-- Barra inferior fija -->
+            <div id="bottom-bar">
+              <div class="bottom-inner">
+                <button class="btn-primary" onClick=${() => handleAddRow()}>+ Agregar</button>
+                <button class="btn-secondary" onClick=${handleApplyAllLasts} title="Rellenar con los últimos montos">↩ Últimos</button>
+                <button class="btn-primary btn-save" onClick=${handleSaveToSheet} disabled=${saving}>
+                  ${saving ? '⏳ Guardando…' : '💾 Guardar'}
+                </button>
+              </div>
+            </div>
+          </div>
+        `}
+
+        ${activeTab === 'analisis' && html`
+          <${AnalyticsTab}
+            rows=${rows}
+            total=${total}
+            sueldo=${sueldoNum}
+            restante=${restante}
+            historyEntries=${historyEntries}
+            onCopyWhatsApp=${handleCopySummary}
+            onDownloadCSV=${handleDownloadCSV}
+          />
+        `}
+
+        ${activeTab === 'historico' && html`
+          <${HistoryTab}
+            period=${period}
+            rows=${rows}
+            total=${total}
+            restante=${restante}
+            lastAmounts=${lastAmounts}
+            historyEntries=${historyEntries}
+            onJumpDate=${handleJumpToDate}
+          />
+        `}
+      </div>
+    `}
+
+    <!-- Modales -->
+    ${modal === 'sheet' && html`
+      <${SheetModal}
+        sheetName=${config.SHEET_NAME}
+        headers=${sheetHeaders || SC.SHEET_COLUMNS}
+        rows=${sheetRows || []}
+        colors=${sheetColors}
+        activeDate=${period.date}
+        onRefresh=${handleSyncAll}
+        onClose=${() => setModal(null)}
+        onJumpDate=${handleJumpToDate}
+        onDeleteCol=${handleDeleteColumn}
+      />
+    `}
+
+    ${modal === 'cols' && html`
+      <${ColumnsModal}
+        headers=${sheetHeaders || SC.SHEET_COLUMNS}
+        onAdd=${name => handleAddCustomCategory(null, false, name)}
+        onRename=${handleRenameColumn}
+        onDelete=${handleDeleteColumn}
+        onClose=${() => setModal(null)}
+      />
+    `}
+
+    ${modal === 'fixed' && html`
+      <${FixedModal}
+        allCats=${allCats}
+        fixedCats=${activeFixedCats}
+        lastAmounts=${lastAmounts}
+        onToggle=${cat => {
+          const n = SC.normCol(cat);
+          const exists = activeFixedCats.some(c => SC.normCol(c) === n);
+          const next = exists ? activeFixedCats.filter(c => SC.normCol(c) !== n) : [...activeFixedCats, cat];
+          setFixedCats(next);
+          localStorage.setItem(SC.userKeyFor(userEmail, 'fixed_cats'), JSON.stringify(next));
+        }}
+        onAddFixed=${name => handleAddCustomCategory(null, true, name)}
+        onClose=${() => setModal(null)}
+      />
+    `}
+
+    ${modal === 'help' && html`<${HelpModal} onClose=${() => setModal(null)} />`}
+
+    <!-- Crédito del creador en todas las páginas -->
+    <footer id="creator-footer" class=${`creator-footer ${screen === 'app' && activeTab === 'pagos' ? 'with-bottom-bar' : ''}`}>
+      <a href="https://github.com/UnknownRD" target="_blank" rel="noopener noreferrer" class="creator-link" title="GitHub de UnknownRD">
+        <${GitHubIcon} />
+        <span>Creado por <strong>UnknownRD</strong> × <strong>Antigravity</strong></span>
+      </a>
+    </footer>
+  `;
+}
+
+// ── Subcomponentes React ─────────────────────────────────────────
+function SetupScreen({ config, onBack, onSave, onError }) {
+  const [sid, setSid] = useState(config.SHEET_ID || '');
+  const [sname, setSname] = useState(config.SHEET_NAME || 'Hoja 2');
+  const [cid, setCid] = useState(config.CLIENT_ID || '');
+
+  const handleSave = () => {
+    let cleanSid = sid.trim();
+    const m = cleanSid.match(/\/d\/([a-zA-Z0-9-_]+)/);
+    if (m) cleanSid = m[1];
+    if (!cid.trim() || !cleanSid) { onError('Completa Client ID y Sheet ID'); return; }
+    onSave({ CLIENT_ID: cid.trim(), SHEET_ID: cleanSid, SHEET_NAME: sname.trim() || 'Hoja 2' });
+  };
+
+  return html`
+    <div id="setup-screen">
+      <div style=${{ textAlign: 'center', padding: '16px 0 20px' }}>
+        <div style=${{ fontSize: '44px' }}>⚙️</div>
+        <h2 style=${{ fontSize: '18px', fontWeight: 700, marginTop: '8px' }}>Configuración inicial</h2>
+        <p style=${{ color: 'var(--muted)', fontSize: '12px', marginTop: '4px' }}>Conecta tu Google Sheet una sola vez</p>
+      </div>
+      <div class="setup-card">
+        <h3>1. ID de tu Google Sheet</h3>
+        <p>Está en la URL de tu hoja: <code>docs.google.com/spreadsheets/d/[ID]/edit</code></p>
+        <input type="text" value=${sid} onInput=${e => setSid(e.target.value)} placeholder="1BxiMVs0..." />
+      </div>
+      <div class="setup-card">
+        <h3>2. Nombre de la pestaña</h3>
+        <input type="text" value=${sname} onInput=${e => setSname(e.target.value)} placeholder="Hoja 2" />
+      </div>
+      <div class="setup-card">
+        <h3>3. Google Cloud Client ID</h3>
+        <input type="text" value=${cid} onInput=${e => setCid(e.target.value)} placeholder="123456...apps.googleusercontent.com" />
+      </div>
+      <div style=${{ display: 'flex', gap: '8px' }}>
+        <button class="btn-secondary" style=${{ flex: 1 }} onClick=${onBack}>← Volver</button>
+        <button class="btn-primary" style=${{ flex: 2 }} onClick=${handleSave}>✅ Guardar y continuar</button>
       </div>
     </div>
+  `;
+}
 
-    <!-- Barra inferior fija -->
-    <div id="bottom-bar">
-      <div class="bottom-inner">
-        <button class="btn-primary" onclick="addRow()">+ Agregar</button>
-        <button class="btn-secondary" onclick="applyAllLasts()" title="Rellenar con los últimos montos">↩ Últimos</button>
-        <button class="btn-primary btn-save" onclick="saveToSheet()" ${state.saving ? 'disabled' : ''}>
-          ${state.saving ? '⏳ Guardando…' : '💾 Guardar'}
+function ChooseSheetScreen({ user, driveApiDisabled, onCreateNew, onConnectExisting, onSignOut }) {
+  const [sid, setSid] = useState('');
+  const [sname, setSname] = useState('Hoja 2');
+  return html`
+    <div id="choose-sheet-screen" style=${{ padding: '20px 16px 40px', maxWidth: '520px', margin: '0 auto' }}>
+      <div style=${{ textAlign: 'center', padding: '16px 0 20px' }}>
+        <div style=${{ fontSize: '44px' }}>📊</div>
+        <h2 style=${{ fontSize: '18px', fontWeight: 700, marginTop: '8px' }}>Conecta tu Hoja de Cálculo</h2>
+        <p style=${{ color: 'var(--muted)', fontSize: '12px', marginTop: '4px' }}>
+          ${user?.email ? `Sesión iniciada como ${user.email}` : 'Sesión iniciada'}
+          ${driveApiDisabled && html`<br/><span style=${{ color: 'var(--warning)' }}>💡 Activa "Google Drive API" en Google Cloud para detectar tu hoja en otros dispositivos.</span>`}
+        </p>
+      </div>
+      <div class="setup-card">
+        <h3>✨ Opción 1: Crear hoja nueva automáticamente</h3>
+        <p>Crea una hoja limpia en <strong>tu Google Drive</strong> (Fecha, Total, Sueldo, Restante y Notas).</p>
+        <button class="btn-primary" style=${{ width: '100%', marginTop: '12px' }} onClick=${onCreateNew}>✨ Crear mi hoja nueva ahora</button>
+      </div>
+      <div class="setup-card">
+        <h3>🔗 Opción 2: Conectar una hoja que ya tienes</h3>
+        <input type="text" value=${sid} onInput=${e => setSid(e.target.value)} placeholder="https://docs.google.com/spreadsheets/d/..." />
+        <input type="text" value=${sname} onInput=${e => setSname(e.target.value)} placeholder="Hoja 2" style=${{ marginTop: '8px' }} />
+        <button class="btn-secondary" style=${{ width: '100%', marginTop: '10px' }} onClick=${() => {
+          const m = sid.trim().match(/\/d\/([a-zA-Z0-9-_]+)/);
+          onConnectExisting(m ? m[1] : sid.trim(), sname.trim() || 'Hoja 2');
+        }}>🔗 Conectar esta hoja</button>
+      </div>
+      <div style=${{ textAlign: 'center', marginTop: '12px' }}>
+        <button onClick=${onSignOut} style=${{ background: 'none', border: 'none', color: 'var(--muted)', fontSize: '12px', cursor: 'pointer', textDecoration: 'underline' }}>
+          ← Cerrar sesión / Cambiar de cuenta Google
         </button>
       </div>
     </div>
   `;
 }
 
-// ══════════════════════════════════════════════
-// SCREENS
-// ══════════════════════════════════════════════
-function showAuth() {
-  document.getElementById('auth-screen').classList.remove('hidden');
-  document.getElementById('setup-screen').classList.add('hidden');
-  document.getElementById('choose-sheet-screen')?.classList.add('hidden');
-  document.getElementById('app-screen').classList.add('hidden');
-  document.getElementById('user-info').classList.add('hidden');
-  document.getElementById('creator-footer')?.classList.remove('with-bottom-bar');
-}
+function AnalyticsTab({ rows, total, sueldo, restante, historyEntries, onCopyWhatsApp, onDownloadCSV }) {
+  const breakdown = useMemo(() => {
+    const map = {};
+    rows.forEach(r => {
+      if (r.categoria === 'Dólares') return;
+      const val = parseFloat(r.monto) || 0;
+      if (val > 0) map[r.categoria] = (map[r.categoria] || 0) + val;
+    });
+    return Object.entries(map)
+      .map(([cat, val]) => ({ cat, val, pct: total > 0 ? (val / total) * 100 : 0 }))
+      .sort((a, b) => b.val - a.val);
+  }, [rows, total]);
 
-function showSetup() {
-  document.getElementById('auth-screen').classList.add('hidden');
-  document.getElementById('setup-screen').classList.remove('hidden');
-  document.getElementById('choose-sheet-screen')?.classList.add('hidden');
-  document.getElementById('app-screen').classList.add('hidden');
-  document.getElementById('creator-footer')?.classList.remove('with-bottom-bar');
-  const sidEl = document.getElementById('input-sheet-id');
-  const snameEl = document.getElementById('input-sheet-name');
-  const cidEl = document.getElementById('input-client-id');
-  if (sidEl && !sidEl.value) sidEl.value = CONFIG.SHEET_ID || '';
-  if (snameEl && !snameEl.value) snameEl.value = CONFIG.SHEET_NAME || 'Hoja 2';
-  if (cidEl && !cidEl.value) cidEl.value = CONFIG.CLIENT_ID || '';
-}
+  const recentTrend = historyEntries.slice(-8);
+  const maxTrend = Math.max(1, ...recentTrend.map(h => h.total));
+  const avgHistory = recentTrend.length > 0
+    ? recentTrend.reduce((s, h) => s + h.total, 0) / recentTrend.length
+    : total;
+  const topExpense = breakdown[0];
+  const palette = ['var(--chart-1)', 'var(--chart-2)', 'var(--chart-3)', 'var(--chart-4)', 'var(--chart-5)', 'var(--chart-6)'];
 
-function showChooseSheet(driveApiDisabled = false) {
-  document.getElementById('auth-screen').classList.add('hidden');
-  document.getElementById('setup-screen').classList.add('hidden');
-  document.getElementById('app-screen').classList.add('hidden');
-  document.getElementById('choose-sheet-screen')?.classList.remove('hidden');
-  document.getElementById('creator-footer')?.classList.remove('with-bottom-bar');
-  const label = document.getElementById('choose-sheet-user');
-  if (label) {
-    const emailTxt = state.user?.email ? `Sesión iniciada como ${state.user.email}` : 'Sesión iniciada';
-    label.innerHTML = driveApiDisabled
-      ? `${escapeHTML(emailTxt)}<br><span style="color:var(--warning)">💡 Tip: para detectar tu hoja automáticamente en otros dispositivos, activa "Google Drive API" en Google Cloud Console.</span>`
-      : escapeHTML(emailTxt);
-  }
-}
+  return html`
+    <div class="tab-panel" key="tab-analisis">
+      <div class="kpi-grid">
+        <div class="kpi-card">
+          <div class="kpi-label">Promedio quincena</div>
+          <div class="kpi-val">RD$ ${SC.fmt(avgHistory)}</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Mayor gasto</div>
+          <div class="kpi-val">${topExpense ? SC.labelOf(topExpense.cat) : '—'}</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Disponible</div>
+          <div class="kpi-val" style=${{ color: restante >= 0 ? 'var(--success)' : 'var(--danger)' }}>
+            ${sueldo > 0 ? `${Math.round((restante / sueldo) * 100)}%` : '—'}
+          </div>
+        </div>
+      </div>
 
-function showApp() {
-  document.getElementById('auth-screen').classList.add('hidden');
-  document.getElementById('setup-screen').classList.add('hidden');
-  document.getElementById('choose-sheet-screen')?.classList.add('hidden');
-  document.getElementById('app-screen').classList.remove('hidden');
-  document.getElementById('creator-footer')?.classList.add('with-bottom-bar');
-  if (state.user) {
-    document.getElementById('user-info').classList.remove('hidden');
-    const avatar = document.getElementById('user-avatar');
-    if (avatar && state.user.picture) {
-      avatar.src = state.user.picture;
-      avatar.style.display = 'block';
-    }
-    const nameEl = document.getElementById('user-name');
-    if (nameEl) nameEl.textContent = state.user.given_name || state.user.name || '';
-  }
-}
+      <div class="analytics-card">
+        <h3>📊 Distribución de esta quincena</h3>
+        ${breakdown.length === 0 ? html`
+          <div style=${{ color: 'var(--muted)', fontSize: '12px', textAlign: 'center', padding: '16px' }}>Agrega pagos en la pestaña Pagos para ver la distribución.</div>
+        ` : breakdown.map((item, idx) => html`
+          <div key=${item.cat} class="bar-row">
+            <div class="bar-meta">
+              <span><strong>${SC.labelOf(item.cat)}</strong></span>
+              <span>RD$ ${SC.fmt(item.val)} (${Math.round(item.pct)}%)</span>
+            </div>
+            <div class="bar-track">
+              <div class="bar-fill" style=${{ width: `${item.pct}%`, background: palette[idx % palette.length], animationDelay: `${idx * 0.05}s` }}></div>
+            </div>
+          </div>
+        `)}
+      </div>
 
-// ══════════════════════════════════════════════
-// VISOR EN PÁGINA DE LA HOJA DE CÁLCULO
-// ══════════════════════════════════════════════
-async function openSheetModal() {
-  const modal = document.getElementById('sheet-modal');
-  if (!modal) return;
-  modal.classList.remove('hidden');
-  const badge = document.getElementById('sheet-tab-badge');
-  if (badge) badge.textContent = CONFIG.SHEET_NAME;
-  if (!Array.isArray(state.sheetRows)) {
-    await refreshSheetModal();
-  } else {
-    renderSheetModalTable();
-  }
-}
+      <div class="analytics-card">
+        <h3>📈 Tendencia últimas ${recentTrend.length} quincenas</h3>
+        ${recentTrend.length === 0 ? html`
+          <div style=${{ color: 'var(--muted)', fontSize: '12px', textAlign: 'center', padding: '16px' }}>Sin histórico suficiente para graficar.</div>
+        ` : html`
+          <svg class="trend-svg" viewBox="0 0 360 140" preserveAspectRatio="none">
+            ${recentTrend.map((h, i) => {
+              const slotW = 360 / recentTrend.length;
+              const barW = Math.min(28, slotW * 0.56);
+              const barH = Math.max(6, (h.total / maxTrend) * 96);
+              const x = i * slotW + (slotW - barW) / 2;
+              const y = 110 - barH;
+              return html`
+                <g key=${h.date}>
+                  <rect x=${x} y=${y} width=${barW} height=${barH} rx="5" fill="var(--primary)" opacity="0.88" />
+                  <text x=${x + barW / 2} y="128" text-anchor="middle" font-size="9" fill="var(--muted)">${h.date.slice(5)}</text>
+                  <text x=${x + barW / 2} y=${y - 4} text-anchor="middle" font-size="8.5" fill="var(--text)">${Math.round(h.total / 1000)}k</text>
+                </g>
+              `;
+            })}
+          </svg>
+        `}
+      </div>
 
-function closeSheetModal() {
-  document.getElementById('sheet-modal')?.classList.add('hidden');
-}
-
-async function refreshSheetModal() {
-  try {
-    showLoading(true);
-    await fetchAllSheetRows(true);
-    renderSheetModalTable();
-    showToast('Hoja actualizada ✅');
-  } catch (e) {
-    showToast(e?.result?.error?.message || 'Error al actualizar la hoja', 'error');
-  } finally {
-    showLoading(false);
-  }
-}
-
-function renderSheetModalTable() {
-  const body = document.getElementById('sheet-modal-body');
-  if (!body) return;
-
-  const headers = state.sheetHeaders || SHEET_COLUMNS;
-  const rows = state.sheetRows || [];
-  const q = (document.getElementById('sheet-search')?.value || '').trim().toLowerCase();
-
-  // Mostrar de más reciente a más antigua para revisar fácil
-  // Mantener el mismo orden cronológico que tiene la hoja de cálculo
-  const indexed = rows.map((r, i) => ({ row: r, rIdx: i }));
-  const filtered = q
-    ? indexed.filter(({ row }) => {
-        const dStr = parseSheetDate(row[0]);
-        return dStr.includes(q) || row.some(c => String(c ?? '').toLowerCase().includes(q));
-      })
-    : indexed;
-
-  if (filtered.length === 0) {
-    body.innerHTML = '<div style="text-align:center;color:var(--muted);padding:32px;font-size:13px">No hay filas que coincidan con el filtro.</div>';
-    return;
-  }
-
-  const ths = `<th class="sticky-col">Fecha</th>` + headers.slice(1).map((h, idx) => {
-    const cIdx = idx + 1;
-    const label = escapeHTML(h || `Col ${cIdx + 1}`);
-    return `<th><div style="display:flex;align-items:center;justify-content:space-between;gap:6px"><span>${label}</span><button onclick="event.stopPropagation();deleteSheetColumn(${cIdx})" title="Eliminar columna" style="background:none;border:none;color:var(--danger);cursor:pointer;font-size:13px;line-height:1;padding:0 2px">×</button></div></th>`;
-  }).join('');
-
-  const trs = filtered.map(({ row, rIdx }) => {
-    const dStr = parseSheetDate(row[0]);
-    const hasDate = /^\d{4}-\d{2}-\d{2}$/.test(dStr);
-    const isActive = hasDate && sameQuincena(dStr, state.period.date);
-
-    const firstCell = `<td class="sticky-col">${escapeHTML(hasDate ? dStr : (row[0] ?? ''))}</td>`;
-    const otherCells = headers.slice(1).map((_, idx) => {
-      const cIdx = idx + 1;
-      const val = row[cIdx];
-      const st = state.sheetColors?.[`${rIdx}:${cIdx}`];
-      const bgStyle = st === 'listo'
-        ? 'background:rgba(16,185,129,0.16);'
-        : st === 'pendiente'
-          ? 'background:rgba(245,158,11,0.18);'
-          : '';
-      if (val == null || val === '') return `<td style="color:var(--muted);${bgStyle}">—</td>`;
-      if (typeof val === 'number') return `<td class="text-right" style="${bgStyle}">${fmt(val)}</td>`;
-      return `<td style="${bgStyle}">${escapeHTML(String(val))}</td>`;
-    }).join('');
-
-    const onclick = hasDate ? `onclick="jumpToDate('${dStr}');closeSheetModal()"` : '';
-    return `<tr class="${hasDate ? 'clickable' : ''} ${isActive ? 'active-period' : ''}" ${onclick}>${firstCell}${otherCells}</tr>`;
-  }).join('');
-
-  body.innerHTML = `
-    <table class="sheet-grid-table">
-      <thead><tr>${ths}</tr></thead>
-      <tbody>${trs}</tbody>
-    </table>
+      <div class="export-row">
+        <button type="button" class="btn-secondary" style=${{ flex: 1 }} onClick=${onCopyWhatsApp}>📋 Copiar para WhatsApp</button>
+        <button type="button" class="btn-secondary" style=${{ flex: 1 }} onClick=${onDownloadCSV}>⬇ Exportar CSV</button>
+      </div>
+    </div>
   `;
 }
 
-// ══════════════════════════════════════════════
-// MENÚ GESTIONAR COLUMNAS (AGREGAR / RENOMBRAR / ELIMINAR)
-// ══════════════════════════════════════════════
-async function syncAll() {
-  if (!getAccessToken()) { signIn(); return; }
-  try {
-    showLoading(true);
-    state.sheetRows = null;
-    await loadLastAmountsFromSheet();
-    await loadPeriodFromSheet();
-    renderApp();
-    if (!document.getElementById('sheet-modal')?.classList.contains('hidden')) {
-      renderSheetModalTable();
-    }
-    if (!document.getElementById('cols-modal')?.classList.contains('hidden')) {
-      renderColumnsModal();
-    }
-    if (!state.sheetError) {
-      showToast('Todo sincronizado con Google Sheets ✅');
-    }
-  } catch (e) {
-    console.error(e);
-    showToast('Error al sincronizar', 'error');
-  } finally {
-    showLoading(false);
-  }
+function HistoryTab({ period, rows, total, restante, lastAmounts, historyEntries, onJumpDate }) {
+  const [query, setQuery] = useState('');
+  const filteredHistory = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return historyEntries;
+    return historyEntries.filter(h =>
+      h.date.includes(q) || h.items.some(it => SC.labelOf(it.cat).toLowerCase().includes(q))
+    );
+  }, [historyEntries, query]);
+
+  return html`
+    <div class="tab-panel" key="tab-historico">
+      <div class="section-header">
+        <div class="section-title">📋 Resumen de esta quincena</div>
+        <span class="badge-count">${period.label}</span>
+      </div>
+      <div class="history-card">
+        <div class="history-scroll">
+          <table class="history-table">
+            <thead>
+              <tr>
+                <th>Concepto</th>
+                <th class="text-right">Monto</th>
+                <th class="text-right">vs Último</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${rows.length === 0 ? html`
+                <tr><td colspan="3" style=${{ textAlign: 'center', color: 'var(--muted)', padding: '16px' }}>No hay pagos registrados en esta quincena.</td></tr>
+              ` : rows.map((r, i) => {
+                const amt = parseFloat(r.monto) || 0;
+                const last = lastAmounts[r.categoria];
+                let diffNode = html`<span class="diff-eq">—</span>`;
+                if (last != null && amt > 0) {
+                  const diff = amt - last;
+                  if (Math.abs(diff) < 0.01) diffNode = html`<span class="diff-eq">= igual</span>`;
+                  else if (diff > 0) diffNode = html`<span class="diff-up">+${SC.fmt(diff)}</span>`;
+                  else diffNode = html`<span class="diff-down">${SC.fmt(diff)}</span>`;
+                }
+                return html`
+                  <tr key=${r.id || i}>
+                    <td><strong>${SC.labelOf(r.categoria)}</strong></td>
+                    <td class="text-right">${r.categoria === 'Dólares' ? 'USD' : 'RD$'} ${SC.fmt(amt)}</td>
+                    <td class="text-right">${diffNode}</td>
+                  </tr>
+                `;
+              })}
+            </tbody>
+            ${rows.length > 0 && html`
+              <tfoot>
+                <tr>
+                  <td>Total</td>
+                  <td class="text-right">RD$ ${SC.fmt(total)}</td>
+                  <td class=${`text-right ${restante >= 0 ? 'val-green' : 'val-red'}`}>Rest: ${SC.fmt(restante)}</td>
+                </tr>
+              </tfoot>
+            `}
+          </table>
+        </div>
+      </div>
+
+      <div class="section-header">
+        <div class="section-title">📅 Histórico de quincenas</div>
+        <span class="badge-count">${filteredHistory.length} registros</span>
+      </div>
+      <div style=${{ marginBottom: '10px' }}>
+        <input
+          type="text"
+          value=${query}
+          onInput=${e => setQuery(e.target.value)}
+          placeholder="🔍 Buscar por fecha o concepto…"
+          style=${{ width: '100%', background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: '10px', padding: '9px 12px', color: 'var(--text)', fontSize: '13px', outline: 'none' }}
+        />
+      </div>
+      <div class="history-card">
+        <div class="history-scroll">
+          <table class="history-table">
+            <thead>
+              <tr>
+                <th>Fecha</th>
+                <th>Qué se agregó</th>
+                <th class="text-right">Total</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${filteredHistory.length === 0 ? html`
+                <tr><td colspan="3" style=${{ textAlign: 'center', color: 'var(--muted)', padding: '16px' }}>Sin resultados.</td></tr>
+              ` : filteredHistory.map(h => html`
+                <tr key=${h.date} class=${`clickable ${SC.sameQuincena(h.date, period.date) ? 'active-period' : ''}`} onClick=${() => onJumpDate(h.date)}>
+                  <td style=${{ whiteSpace: 'nowrap' }}><strong>${h.date}</strong></td>
+                  <td>
+                    ${h.items.map(it => html`<span key=${it.cat} class="chip-mini">${SC.labelOf(it.cat)}: ${SC.fmt(it.val)}</span>`)}
+                  </td>
+                  <td class="text-right" style=${{ whiteSpace: 'nowrap' }}><strong>RD$ ${SC.fmt(h.total)}</strong></td>
+                </tr>
+              `)}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  `;
 }
 
-async function openColumnsModal() {
-  const modal = document.getElementById('cols-modal');
-  if (!modal) return;
-  modal.classList.remove('hidden');
-  if (!state.sheetHeaders) {
-    try {
-      showLoading(true);
-      await fetchAllSheetRows(true);
-    } finally {
-      showLoading(false);
-    }
-  }
-  renderColumnsModal();
+function SheetModal({ sheetName, headers, rows, colors, activeDate, onRefresh, onClose, onJumpDate, onDeleteCol }) {
+  const [q, setQ] = useState('');
+  const filtered = useMemo(() => {
+    const cleanQ = q.trim().toLowerCase();
+    const mapped = rows.map((r, i) => ({ row: r, rIdx: i }));
+    if (!cleanQ) return mapped;
+    return mapped.filter(({ row }) => SC.parseSheetDate(row[0]).includes(cleanQ) || row.some(c => String(c ?? '').toLowerCase().includes(cleanQ)));
+  }, [rows, q]);
+
+  return html`
+    <div id="sheet-modal" class="sheet-modal" onClick=${e => { if (e.target === e.currentTarget) onClose(); }}>
+      <div class="sheet-modal-box">
+        <div class="sheet-modal-head">
+          <div>
+            <h3>📊 Hoja de cálculo <span class="badge-count" style=${{ marginLeft: '6px' }}>${sheetName}</span></h3>
+            <p style=${{ fontSize: '11px', color: 'var(--muted)' }}>Toca cualquier fila con fecha para editar esa quincena</p>
+          </div>
+          <div style=${{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+            <button class="btn-secondary" style=${{ padding: '6px 10px', fontSize: '12px' }} onClick=${onRefresh}>🔄</button>
+            <button class="btn-secondary" style=${{ padding: '6px 10px', fontSize: '12px' }} onClick=${onClose}>✕ Cerrar</button>
+          </div>
+        </div>
+        <div class="sheet-modal-toolbar">
+          <input type="text" value=${q} onInput=${e => setQ(e.target.value)} placeholder="🔍 Filtrar por fecha, nota o monto…" />
+        </div>
+        <div class="sheet-modal-body">
+          ${filtered.length === 0 ? html`
+            <div style=${{ textAlign: 'center', color: 'var(--muted)', padding: '32px', fontSize: '13px' }}>No hay filas que coincidan con el filtro.</div>
+          ` : html`
+            <table class="sheet-grid-table">
+              <thead>
+                <tr>
+                  <th class="sticky-col">Fecha</th>
+                  ${headers.slice(1).map((h, idx) => html`
+                    <th key=${idx}>
+                      <div style=${{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px' }}>
+                        <span>${h || `Col ${idx + 2}`}</span>
+                        <button onClick=${e => { e.stopPropagation(); onDeleteCol(idx + 1); }} title="Eliminar columna" style=${{ background: 'none', border: 'none', color: 'var(--danger)', cursor: 'pointer', fontSize: '13px', lineHeight: 1, padding: '0 2px' }}>×</button>
+                      </div>
+                    </th>
+                  `)}
+                </tr>
+              </thead>
+              <tbody>
+                ${filtered.map(({ row, rIdx }) => {
+                  const dStr = SC.parseSheetDate(row[0]);
+                  const hasDate = /^\d{4}-\d{2}-\d{2}$/.test(dStr);
+                  return html`
+                    <tr key=${rIdx} class=${`${hasDate ? 'clickable' : ''} ${hasDate && SC.sameQuincena(dStr, activeDate) ? 'active-period' : ''}`} onClick=${() => { if (hasDate) onJumpDate(dStr); }}>
+                      <td class="sticky-col">${hasDate ? dStr : (row[0] ?? '')}</td>
+                      ${headers.slice(1).map((_, idx) => {
+                        const cIdx = idx + 1;
+                        const val = row[cIdx];
+                        const st = colors?.[`${rIdx}:${cIdx}`];
+                        const bgStyle = st === 'listo' ? { background: 'rgba(16,185,129,0.16)' } : st === 'pendiente' ? { background: 'rgba(245,158,11,0.18)' } : {};
+                        if (val == null || val === '') return html`<td key=${cIdx} style=${{ color: 'var(--muted)', ...bgStyle }}>—</td>`;
+                        if (typeof val === 'number') return html`<td key=${cIdx} class="text-right" style=${bgStyle}>${SC.fmt(val)}</td>`;
+                        return html`<td key=${cIdx} style=${bgStyle}>${String(val)}</td>`;
+                      })}
+                    </tr>
+                  `;
+                })}
+              </tbody>
+            </table>
+          `}
+        </div>
+      </div>
+    </div>
+  `;
 }
 
-function closeColumnsModal() {
-  document.getElementById('cols-modal')?.classList.add('hidden');
-}
-
-function renderColumnsModal() {
-  const body = document.getElementById('cols-modal-body');
-  if (!body) return;
-  const headers = state.sheetHeaders || SHEET_COLUMNS;
-
-  const editableItems = headers
+function ColumnsModal({ headers, onAdd, onRename, onDelete, onClose }) {
+  const [newName, setNewName] = useState('');
+  const [drafts, setDrafts] = useState({});
+  const editableItems = useMemo(() => headers
     .map((h, idx) => ({ name: String(h || '').trim(), idx }))
-    .filter(item => item.idx > 0 && item.name && !SYSTEM_COLUMNS.has(normCol(item.name)));
+    .filter(item => item.idx > 0 && item.name && !SC.SYSTEM_COLUMNS.has(SC.normCol(item.name))), [headers]);
 
-  if (editableItems.length === 0) {
-    body.innerHTML = '<div style="text-align:center;color:var(--muted);padding:20px;font-size:13px">No hay columnas editables cargadas.</div>';
-    return;
-  }
-
-  body.innerHTML = editableItems.map(item => `
-    <div class="col-mgr-row">
-      <input id="col-edit-${item.idx}" type="text" value="${escapeHTML(item.name)}" />
-      <button class="btn-secondary" style="padding:6px 10px;font-size:12px" onclick="renameSheetColumn(${item.idx})">💾 Guardar</button>
-      <button class="btn-delete" title="Eliminar columna" onclick="deleteSheetColumn(${item.idx}, true)">🗑</button>
-    </div>
-  `).join('');
-}
-
-async function addColumnFromMenu() {
-  const input = document.getElementById('new-col-name');
-  const name = (input?.value || '').trim();
-  if (!name) { showToast('Escribe un nombre para la columna', 'error'); return; }
-
-  try {
-    showLoading(true);
-    if (!getAllCategories().some(c => normCol(c) === normCol(name))) {
-      customCategories.push(name);
-      saveUserCustomCategories();
-    }
-    await ensureColumnInSheet(name);
-    if (input) input.value = '';
-    renderColumnsModal();
-    renderApp();
-    showToast(`Columna "${name}" agregada ✅`);
-  } catch (e) {
-    console.error(e);
-    showToast(e?.result?.error?.message || 'Error al agregar columna', 'error');
-  } finally {
-    showLoading(false);
-  }
-}
-
-async function renameSheetColumn(colIdx) {
-  const input = document.getElementById(`col-edit-${colIdx}`);
-  const newName = (input?.value || '').trim();
-  if (!newName) { showToast('El nombre no puede estar vacío', 'error'); return; }
-
-  const headers = [...(state.sheetHeaders || SHEET_COLUMNS)];
-  const oldName = String(headers[colIdx] || '').trim();
-  if (oldName === newName) { showToast('Sin cambios'); return; }
-
-  try {
-    showLoading(true);
-    headers[colIdx] = newName;
-    const sheetEscaped = CONFIG.SHEET_NAME.replace(/'/g, "''");
-    const headerRange = `'${sheetEscaped}'!A1`;
-    await sheetsFetch(`/values/${encodeURIComponent(headerRange)}?valueInputOption=USER_ENTERED`, {
-      method: 'PUT',
-      body: JSON.stringify({ values: [headers] }),
-    });
-
-    state.sheetHeaders = headers;
-    state.colMap = buildColMap(headers);
-
-    // Actualizar referencias locales (customCategories, fixedCats, filas actuales, últimos montos)
-    const oldNorm = normCol(oldName);
-    customCategories = customCategories.map(c => normCol(c) === oldNorm ? newName : c);
-    if (!getFixedCategories().some(c => normCol(c) === oldNorm) &&
-        !customCategories.some(c => normCol(c) === normCol(newName))) {
-      customCategories.push(newName);
-    }
-    saveUserCustomCategories();
-
-    const fixedList = getFixedCategories();
-    if (fixedList.some(c => normCol(c) === oldNorm)) {
-      saveFixedCategories(fixedList.map(c => normCol(c) === oldNorm ? newName : c));
-    }
-
-    state.rows.forEach(r => {
-      if (normCol(r.categoria) === oldNorm) r.categoria = newName;
-    });
-    if (lastAmounts[oldName] != null) {
-      lastAmounts[newName] = lastAmounts[oldName];
-      delete lastAmounts[oldName];
-      localStorage.setItem(userKey('last_amounts'), JSON.stringify(lastAmounts));
-    }
-
-    renderColumnsModal();
-    renderApp();
-    showToast(`Renombrado a "${newName}" ✅`);
-  } catch (e) {
-    console.error(e);
-    showToast(e?.result?.error?.message || 'Error al renombrar columna', 'error');
-  } finally {
-    showLoading(false);
-  }
-}
-
-async function deleteSheetColumn(colIdx, fromColsModal = false) {
-  const headers = state.sheetHeaders || SHEET_COLUMNS;
-  const colName = headers[colIdx] || `Columna ${colIdx + 1}`;
-  if (!confirm(`¿Eliminar la columna "${colName}" de tu Google Sheet? Esta acción borra toda esa columna.`)) return;
-
-  try {
-    showLoading(true);
-    if (state.sheetGid == null) await fetchAllSheetRows(true);
-    if (state.sheetGid == null) throw new Error('No se encontró el ID de la pestaña');
-
-    await sheetsFetch(':batchUpdate', {
-      method: 'POST',
-      body: JSON.stringify({
-        requests: [{
-          deleteDimension: {
-            range: {
-              sheetId: state.sheetGid,
-              dimension: 'COLUMNS',
-              startIndex: colIdx,
-              endIndex: colIdx + 1,
-            },
-          },
-        }],
-      }),
-    });
-
-    // Limpiar de categorías personalizadas, fijas, filas actuales y últimos montos
-    const n = normCol(colName);
-    customCategories = customCategories.filter(c => normCol(c) !== n);
-    saveUserCustomCategories();
-    const fixedFiltered = getFixedCategories().filter(c => normCol(c) !== n);
-    saveFixedCategories(fixedFiltered);
-    state.rows = state.rows.filter(r => normCol(r.categoria) !== n);
-    delete lastAmounts[colName];
-    localStorage.setItem(userKey('last_amounts'), JSON.stringify(lastAmounts));
-
-    await fetchAllSheetRows(true);
-    if (fromColsModal) renderColumnsModal();
-    renderSheetModalTable();
-    renderApp();
-    showToast(`Columna "${colName}" eliminada ✅`);
-  } catch (e) {
-    console.error(e);
-    showToast(e?.result?.error?.message || 'Error al eliminar columna', 'error');
-  } finally {
-    showLoading(false);
-  }
-}
-
-async function createTemplateSheet() {
-  const token = getAccessToken();
-  if (!token) { signIn(); return; }
-
-  try {
-    showLoading(true);
-    const cleanTemplateCols = ['Fecha', 'Total Gastos', 'Sueldo Quincenal', 'Restante', 'Notas'];
-    const res = await fetch('https://sheets.googleapis.com/v4/spreadsheets', {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${token}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        properties: { title: 'Mis Pagos Recurrentes' },
-        sheets: [{
-          properties: { title: 'Hoja 2' },
-          data: [{
-            startRow: 0,
-            startColumn: 0,
-            rowData: [{
-              values: cleanTemplateCols.map(col => ({
-                userEnteredValue: { stringValue: col },
-                userEnteredFormat: { textFormat: { bold: true } },
-              })),
-            }],
-          }],
-        }],
-      }),
-    });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data?.error?.message || 'No se pudo crear la hoja');
-
-    const newId = data.spreadsheetId;
-    if (isOwner()) {
-      localStorage.setItem('sheet_id', newId);
-      localStorage.setItem('sheet_name', 'Hoja 2');
-    } else {
-      localStorage.setItem(userKey('sheet_id'), newId);
-      localStorage.setItem(userKey('sheet_name'), 'Hoja 2');
-    }
-    CONFIG.SHEET_ID = newId;
-    CONFIG.SHEET_NAME = 'Hoja 2';
-    state.sheetRows = null;
-
-    await loadLastAmountsFromSheet();
-    await loadPeriodFromSheet();
-    showApp();
-    renderApp();
-    showToast('¡Hoja creada en tu Google Drive! ✅');
-  } catch (e) {
-    console.error(e);
-    showToast(e.message || 'Error al crear la hoja', 'error');
-  } finally {
-    showLoading(false);
-  }
-}
-
-async function connectExistingSheet() {
-  let sid = (document.getElementById('choose-sheet-id')?.value || '').trim();
-  const urlMatch = sid.match(/\/d\/([a-zA-Z0-9-_]+)/);
-  if (urlMatch) sid = urlMatch[1];
-  const sname = (document.getElementById('choose-sheet-name')?.value || '').trim() || 'Hoja 2';
-  if (!sid) { showToast('Pega el enlace o ID de tu hoja', 'error'); return; }
-
-  if (isOwner()) {
-    localStorage.setItem('sheet_id', sid);
-    localStorage.setItem('sheet_name', sname);
-  } else {
-    localStorage.setItem(userKey('sheet_id'), sid);
-    localStorage.setItem(userKey('sheet_name'), sname);
-  }
-  CONFIG.SHEET_ID = sid;
-  CONFIG.SHEET_NAME = sname;
-  state.sheetRows = null;
-
-  await onSignedIn();
-}
-
-function saveConfig() {
-  const cid = document.getElementById('input-client-id').value.trim();
-  let sid = document.getElementById('input-sheet-id').value.trim();
-  // Si el usuario pegó la URL completa de Google Sheets, extraer solo el ID
-  const urlMatch = sid.match(/\/d\/([a-zA-Z0-9-_]+)/);
-  if (urlMatch) sid = urlMatch[1];
-  const sname = document.getElementById('input-sheet-name').value.trim();
-  if (!cid || !sid) { showToast('Completa Client ID y Sheet ID', 'error'); return; }
-  localStorage.setItem('gcp_client_id', cid);
-  localStorage.setItem('sheet_id', sid);
-  localStorage.setItem('sheet_name', sname || 'Hoja 2');
-  CONFIG.CLIENT_ID = cid;
-  CONFIG.SHEET_ID = sid;
-  CONFIG.SHEET_NAME = sname || 'Hoja 2';
-  location.reload();
-}
-
-// ══════════════════════════════════════════════
-// HELPERS
-// ══════════════════════════════════════════════
-// ══════════════════════════════════════════════
-// MODAL CONFIGURAR PAGOS FIJOS
-// ══════════════════════════════════════════════
-async function openFixedModal() {
-  const modal = document.getElementById('fixed-modal');
-  if (!modal) return;
-  modal.classList.remove('hidden');
-  if (!state.sheetHeaders) {
-    try {
-      showLoading(true);
-      await fetchAllSheetRows(true);
-    } finally {
-      showLoading(false);
-    }
-  }
-  renderFixedModal();
-}
-
-function closeFixedModal() {
-  document.getElementById('fixed-modal')?.classList.add('hidden');
-}
-
-function renderFixedModal() {
-  const body = document.getElementById('fixed-modal-body');
-  if (!body) return;
-
-  const fixedSet = new Set(getFixedCategories().map(normCol));
-  const allCats = getAllCategories();
-
-  if (allCats.length === 0) {
-    body.innerHTML = '<div style="text-align:center;color:var(--muted);padding:20px;font-size:13px">Escribe arriba el nombre de tu primer pago fijo (ej: Casa, Internet, Luz) y toca <strong>+ Agregar</strong>.</div>';
-    return;
-  }
-
-  body.innerHTML = allCats.map(cat => {
-    const isFixed = fixedSet.has(normCol(cat));
-    return `
-      <div class="col-mgr-row" style="justify-content:space-between">
-        <div>
-          <div style="font-size:13px;font-weight:600">${escapeHTML(labelOf(cat))}</div>
-          <div style="font-size:11px;color:var(--muted)">${lastAmounts[cat] != null ? `Último: RD$ ${fmt(lastAmounts[cat])}` : 'Sin monto previo'}</div>
+  return html`
+    <div id="cols-modal" class="sheet-modal" onClick=${e => { if (e.target === e.currentTarget) onClose(); }}>
+      <div class="sheet-modal-box" style=${{ maxWidth: '520px' }}>
+        <div class="sheet-modal-head">
+          <div>
+            <h3>⚙️ Gestionar columnas</h3>
+            <p style=${{ fontSize: '11px', color: 'var(--muted)' }}>Agrega, renombra o elimina columnas de tu Google Sheet</p>
+          </div>
+          <button class="btn-secondary" style=${{ padding: '6px 10px', fontSize: '12px' }} onClick=${onClose}>✕ Cerrar</button>
         </div>
-        <button type="button" onclick="toggleFixedCategory('${jsArg(cat)}')"
-          class="status-pill ${isFixed ? 'active-listo' : ''}" style="padding:6px 12px">
-          ${isFixed ? '📌 Fijo ✓' : 'Marcar fijo'}
-        </button>
+        <div class="sheet-modal-toolbar" style=${{ display: 'flex', gap: '8px' }}>
+          <input id="new-col-name" type="text" value=${newName} onInput=${e => setNewName(e.target.value)} onKeyDown=${e => { if (e.key === 'Enter' && newName.trim()) { onAdd(newName); setNewName(''); } }} placeholder="Nombre de nueva columna (ej: Agua, Gimnasio)…" />
+          <button class="btn-primary" style=${{ flex: '0 0 auto', padding: '8px 14px' }} onClick=${() => { if (newName.trim()) { onAdd(newName); setNewName(''); } }}>+ Agregar</button>
+        </div>
+        <div class="sheet-modal-body" style=${{ padding: '12px 16px' }}>
+          ${editableItems.length === 0 ? html`
+            <div style=${{ textAlign: 'center', color: 'var(--muted)', padding: '20px', fontSize: '13px' }}>No hay columnas editables cargadas.</div>
+          ` : editableItems.map(item => html`
+            <div key=${item.idx} class="col-mgr-row">
+              <input
+                type="text"
+                value=${drafts[item.idx] !== undefined ? drafts[item.idx] : item.name}
+                onInput=${e => setDrafts(prev => ({ ...prev, [item.idx]: e.target.value }))}
+              />
+              <button class="btn-secondary" style=${{ padding: '6px 10px', fontSize: '12px' }} onClick=${() => onRename(item.idx, drafts[item.idx] !== undefined ? drafts[item.idx] : item.name)}>💾 Guardar</button>
+              <button class="btn-delete" title="Eliminar columna" onClick=${() => onDelete(item.idx)}>🗑</button>
+            </div>
+          `)}
+        </div>
       </div>
-    `;
-  }).join('');
+    </div>
+  `;
 }
 
-function toggleFixedCategory(cat) {
-  const list = getFixedCategories();
-  const n = normCol(cat);
-  const exists = list.some(c => normCol(c) === n);
-  const next = exists ? list.filter(c => normCol(c) !== n) : [...list, cat];
-  saveFixedCategories(next);
-  renderFixedModal();
-  renderApp();
+function FixedModal({ allCats, fixedCats, lastAmounts, onToggle, onAddFixed, onClose }) {
+  const [newName, setNewName] = useState('');
+  const fixedSet = useMemo(() => new Set(fixedCats.map(SC.normCol)), [fixedCats]);
+
+  return html`
+    <div id="fixed-modal" class="sheet-modal" onClick=${e => { if (e.target === e.currentTarget) onClose(); }}>
+      <div class="sheet-modal-box" style=${{ maxWidth: '480px' }}>
+        <div class="sheet-modal-head">
+          <div>
+            <h3>📌 Configurar pagos fijos</h3>
+            <p style=${{ fontSize: '11px', color: 'var(--muted)' }}>Elige cuáles son fijos o agrega uno nuevo</p>
+          </div>
+          <button class="btn-secondary" style=${{ padding: '6px 10px', fontSize: '12px' }} onClick=${onClose}>✕ Listo</button>
+        </div>
+        <div class="sheet-modal-toolbar" style=${{ display: 'flex', gap: '8px' }}>
+          <input id="new-fixed-name" type="text" value=${newName} onInput=${e => setNewName(e.target.value)} onKeyDown=${e => { if (e.key === 'Enter' && newName.trim()) { onAddFixed(newName); setNewName(''); } }} placeholder="Nuevo pago fijo (ej: Luz, Agua, Casa)…" />
+          <button class="btn-primary" style=${{ flex: '0 0 auto', padding: '8px 14px' }} onClick=${() => { if (newName.trim()) { onAddFixed(newName); setNewName(''); } }}>+ Agregar</button>
+        </div>
+        <div class="sheet-modal-body" style=${{ padding: '12px 16px' }}>
+          ${allCats.length === 0 ? html`
+            <div style=${{ textAlign: 'center', color: 'var(--muted)', padding: '20px', fontSize: '13px' }}>Escribe arriba el nombre de tu primer pago fijo y toca <strong>+ Agregar</strong>.</div>
+          ` : allCats.map(cat => {
+            const isFixed = fixedSet.has(SC.normCol(cat));
+            return html`
+              <div key=${cat} class="col-mgr-row" style=${{ justifyContent: 'space-between' }}>
+                <div>
+                  <div style=${{ fontSize: '13px', fontWeight: 600 }}>${SC.labelOf(cat)}</div>
+                  <div style=${{ fontSize: '11px', color: 'var(--muted)' }}>
+                    ${lastAmounts[cat] != null ? `Último: RD$ ${SC.fmt(lastAmounts[cat])}` : 'Sin monto previo'}
+                  </div>
+                </div>
+                <button type="button" onClick=${() => onToggle(cat)} class=${`status-pill ${isFixed ? 'active-listo' : ''}`} style=${{ padding: '6px 12px' }}>
+                  ${isFixed ? '📌 Fijo ✓' : 'Marcar fijo'}
+                </button>
+              </div>
+            `;
+          })}
+        </div>
+      </div>
+    </div>
+  `;
 }
 
-async function addFixedFromModal() {
-  const input = document.getElementById('new-fixed-name');
-  const name = (input?.value || '').trim();
-  if (!name) { showToast('Escribe un nombre para el pago fijo', 'error'); return; }
-
-  try {
-    showLoading(true);
-    if (!getAllCategories().some(c => normCol(c) === normCol(name))) {
-      customCategories.push(name);
-      saveUserCustomCategories();
-    }
-    const list = getFixedCategories();
-    if (!list.some(c => normCol(c) === normCol(name))) {
-      list.push(name);
-      saveFixedCategories(list);
-    }
-    await ensureColumnInSheet(name);
-    if (input) input.value = '';
-    renderFixedModal();
-    renderApp();
-    showToast(`Pago fijo "${name}" agregado 📌`);
-  } catch (e) {
-    console.error(e);
-    showToast(e?.result?.error?.message || 'Error al agregar pago fijo', 'error');
-  } finally {
-    showLoading(false);
-  }
+function HelpModal({ onClose }) {
+  return html`
+    <div id="help-modal" class="sheet-modal" onClick=${e => { if (e.target === e.currentTarget) onClose(); }}>
+      <div class="sheet-modal-box" style=${{ maxWidth: '520px' }}>
+        <div class="sheet-modal-head">
+          <div>
+            <h3>❓ Cómo funciona la app</h3>
+            <p style=${{ fontSize: '11px', color: 'var(--muted)' }}>Guía rápida de uso</p>
+          </div>
+          <button class="btn-secondary" style=${{ padding: '6px 10px', fontSize: '12px' }} onClick=${onClose}>✕ Cerrar</button>
+        </div>
+        <div class="sheet-modal-body" style=${{ padding: '14px 16px', fontSize: '13px', lineHeight: 1.6 }}>
+          <div class="setup-card">
+            <h3>1. Configura tu sueldo y pagos fijos</h3>
+            <p>Escribe tu sueldo quincenal y toca <strong>📌 Fijar</strong>. Luego toca <strong>+ Poner pagos fijos</strong> para elegir los gastos que repites cada quincena.</p>
+          </div>
+          <div class="setup-card">
+            <h3>2. Registra pagos con el último monto</h3>
+            <p>Al tocar <strong>+ Pagar</strong>, <strong>+ Agregar</strong> o <strong>↩ Últimos</strong>, se rellena el último monto registrado.</p>
+          </div>
+          <div class="setup-card">
+            <h3>3. Estados y colores en Google Sheets</h3>
+            <p>Cada pago debe marcarse como <strong>✓ Listo</strong> (verde en tu Sheet) o <strong>⏳ Pendiente</strong> (amarillo).</p>
+          </div>
+          <div class="setup-card" style=${{ marginBottom: 0 }}>
+            <h3>4. Análisis, Histórico y Columnas</h3>
+            <p>Usa la pestaña <strong>📊 Análisis</strong> para ver gráficos y exportar a WhatsApp/CSV, y <strong>⚙️ Columnas</strong> / <strong>📊 Sheet</strong> para administrar tu hoja.</p>
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
 }
 
-function escapeHTML(str) {
-  return String(str)
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
-}
-
-function jsArg(str) {
-  return escapeHTML(String(str).replace(/\\/g, '\\\\').replace(/'/g, "\\'"));
-}
-
-function openHelpModal() {
-  document.getElementById('help-modal')?.classList.remove('hidden');
-}
-
-function closeHelpModal() {
-  document.getElementById('help-modal')?.classList.add('hidden');
-}
-
-document.addEventListener('keydown', e => {
-  if (e.key === 'Escape') {
-    closeSheetModal();
-    closeColumnsModal();
-    closeFixedModal();
-    closeHelpModal();
-  }
-});
-
-function fmt(n) {
-  if (n == null || n === '' || isNaN(n)) return '—';
-  return Number(n).toLocaleString('es-DO', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-}
-
-let toastTimer;
-function showToast(msg, type = 'success') {
-  const t = document.getElementById('toast');
-  t.textContent = msg;
-  t.className = `show ${type}`;
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => t.className = '', 3000);
-}
-
-function showLoading(show) {
-  document.getElementById('loading').classList.toggle('show', show);
-}
-
-// ══════════════════════════════════════════════
-// SERVICE WORKER
-// ══════════════════════════════════════════════
-if ('serviceWorker' in navigator) {
-  window.addEventListener('load', () => {
-    navigator.serviceWorker.register('./sw.js').then(reg => {
-      console.log('SW registered:', reg.scope);
-    }).catch(err => {
-      console.warn('SW no registrado:', err);
-    });
-  });
-}
-
-// ══════════════════════════════════════════════
-// INIT
-// ══════════════════════════════════════════════
-window.onload = () => {
-  CONFIG.CLIENT_ID = localStorage.getItem('gcp_client_id') || DEFAULT_CONFIG.CLIENT_ID;
-  CONFIG.SHEET_ID = localStorage.getItem('sheet_id') || DEFAULT_CONFIG.SHEET_ID;
-  CONFIG.SHEET_NAME = localStorage.getItem('sheet_name') || DEFAULT_CONFIG.SHEET_NAME;
-
-  if (!CONFIG.CLIENT_ID || !CONFIG.SHEET_ID) {
-    showSetup();
-    return;
-  }
-
-  // Si ya tenemos token válido (ej: regreso de OAuth redirect), entrar directo
-  if (getAccessToken()) {
-    const apiLoading = document.getElementById('api-loading');
-    const btnSignin = document.getElementById('btn-signin');
-    if (apiLoading) apiLoading.style.display = 'none';
-    if (btnSignin) btnSignin.style.display = 'flex';
-    onSignedIn();
-    return;
-  }
-
-  // En móvil / si GIS tarda o está bloqueado, mostrar el botón igual (usa redirect directo)
-  setTimeout(() => {
-    const apiLoading = document.getElementById('api-loading');
-    const btnSignin = document.getElementById('btn-signin');
-    if (apiLoading) apiLoading.style.display = 'none';
-    if (btnSignin) btnSignin.style.display = 'flex';
-  }, 1500);
-};
+// ── Montar React 18 ──────────────────────────────────────────────
+ReactDOM.createRoot(document.getElementById('root')).render(html`<${App} />`);

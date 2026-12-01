@@ -1,10 +1,14 @@
-const CACHE_NAME = 'mis-gastos-v45';
+const CACHE_NAME = 'mis-gastos-v46';
 const ASSETS = [
   './',
   './index.html',
+  './sheets.js',
   './app.js',
   './styles.css',
   './manifest.json',
+  './vendor/react.production.min.js',
+  './vendor/react-dom.production.min.js',
+  './vendor/htm.umd.js',
   './icons/icon-192.png',
   './icons/icon-512.png',
 ];
