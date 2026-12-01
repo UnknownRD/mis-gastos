@@ -54,10 +54,38 @@ const SYSTEM_COLUMNS = new Set([
 
 let customCategories = JSON.parse(localStorage.getItem('custom_categories') || '[]');
 
+function isOwner() {
+  return (state.user?.email || '').toLowerCase() === OWNER_EMAIL;
+}
+
+function userKey(base) {
+  const email = (state.user?.email || '').toLowerCase();
+  return email ? `${base}_${email}` : base;
+}
+
+function getDefaultSueldo() {
+  const saved = localStorage.getItem(userKey('default_sueldo'));
+  if (saved !== null && !isNaN(parseFloat(saved))) return parseFloat(saved);
+  return isOwner() ? DEFAULT_SUELDO : 0;
+}
+
+function fixDefaultSueldo() {
+  const val = parseFloat(state.sueldo) || 0;
+  localStorage.setItem(userKey('default_sueldo'), String(val));
+  showToast(`Sueldo quincenal fijado en RD$ ${fmt(val)} 📌`);
+}
+
+function getFixedCategories() {
+  if (isOwner()) return FIXED_CATEGORIES;
+  return JSON.parse(localStorage.getItem(userKey('fixed_cats')) || '[]');
+}
+
 function getVariableCategories() {
-  const seen = new Set(FIXED_CATEGORIES.map(normCol));
+  const fixedList = getFixedCategories();
+  const seen = new Set(fixedList.map(normCol));
   const list = [];
-  [...VARIABLE_CATEGORIES, ...customCategories].forEach(c => {
+  const baseVars = isOwner() ? VARIABLE_CATEGORIES : [];
+  [...baseVars, ...customCategories].forEach(c => {
     const n = normCol(c);
     if (n && !seen.has(n)) {
       seen.add(n);
@@ -68,7 +96,7 @@ function getVariableCategories() {
 }
 
 function getAllCategories() {
-  return [...FIXED_CATEGORIES, ...getVariableCategories()];
+  return [...getFixedCategories(), ...getVariableCategories()];
 }
 
 // Etiquetas amigables para mostrar en UI
@@ -341,9 +369,14 @@ async function onSignedIn() {
       return;
     }
 
-    // Asignar Sheet según el usuario que inició sesión (si no es el dueño, usar su propio Sheet guardado)
+    // Asignar Sheet y datos aislados según el usuario que inició sesión
     const userEmail = (state.user?.email || '').toLowerCase();
-    if (userEmail && userEmail !== OWNER_EMAIL) {
+    if (!isOwner()) {
+      customCategories = JSON.parse(localStorage.getItem(userKey('custom_categories')) || '[]');
+      const cachedLast = localStorage.getItem(userKey('last_amounts'));
+      lastAmounts = cachedLast ? JSON.parse(cachedLast) : {};
+      state.sueldo = getDefaultSueldo();
+
       const friendSheetId = localStorage.getItem(`sheet_id_${userEmail}`);
       const friendSheetName = localStorage.getItem(`sheet_name_${userEmail}`);
       if (!friendSheetId) {
@@ -352,7 +385,7 @@ async function onSignedIn() {
       }
       CONFIG.SHEET_ID = friendSheetId;
       CONFIG.SHEET_NAME = friendSheetName || 'Hoja 2';
-    } else if (userEmail === OWNER_EMAIL) {
+    } else {
       CONFIG.SHEET_ID = localStorage.getItem('sheet_id') || DEFAULT_CONFIG.SHEET_ID;
       CONFIG.SHEET_NAME = localStorage.getItem('sheet_name') || DEFAULT_CONFIG.SHEET_NAME;
     }
@@ -601,7 +634,7 @@ async function loadPeriodFromSheet(forceRefresh = false) {
 
     state.rows = [];
     state.notas = '';
-    state.sueldo = DEFAULT_SUELDO;
+    state.sueldo = getDefaultSueldo();
 
     rows.forEach((row, ri) => {
       const rowDate = parseSheetDate(row[0]);
@@ -1008,8 +1041,9 @@ function renderApp() {
   const pct = state.sueldo > 0 ? Math.min(100, (total / state.sueldo) * 100) : 0;
   const isCurrentPeriod = state.period.date === getCurrentPeriod().date;
 
-  // Calcular estado de los 7 pagos fijos
-  const fixedStatus = FIXED_CATEGORIES.map(cat => {
+  const fixedCats = getFixedCategories();
+  // Calcular estado de los pagos fijos
+  const fixedStatus = fixedCats.map(cat => {
     const row = state.rows.find(r => r.categoria === cat);
     const isDone = Boolean(row && row.estado === 'listo' && parseFloat(row.monto) > 0);
     return { cat, row, isDone, last: lastAmounts[cat] };
@@ -1020,12 +1054,12 @@ function renderApp() {
   const fixedHTML = fixedStatus.map(f => `
     <div class="fixed-card ${f.isDone ? 'is-done' : 'is-pending'}">
       <div class="fixed-info">
-        <div class="fixed-name">${labelOf(f.cat)}</div>
-        <div class="fixed-last">Último: RD$ ${fmt(f.last)}</div>
+        <div class="fixed-name">${escapeHTML(labelOf(f.cat))}</div>
+        <div class="fixed-last">Último: ${f.last != null ? `RD$ ${fmt(f.last)}` : '—'}</div>
       </div>
       ${f.isDone
         ? `<span class="fixed-done-tag">✓ Listo</span>`
-        : `<button class="btn-pay-fixed" onclick="payFixed('${f.cat}')">+ Pagar</button>`
+        : `<button class="btn-pay-fixed" onclick="payFixed('${escapeHTML(f.cat)}')">+ Pagar</button>`
       }
     </div>
   `).join('');
@@ -1033,16 +1067,16 @@ function renderApp() {
   const varCats = getVariableCategories();
   const rowsHTML = state.rows.map((r, i) => {
     const last = lastAmounts[r.categoria];
-    const isFixed = FIXED_CATEGORIES.includes(r.categoria);
+    const isFixed = fixedCats.includes(r.categoria);
     const curEstado = r.estado === 'listo' ? 'listo' : 'pendiente';
     return `
     <div class="expense-row ${curEstado === 'listo' ? 'is-listo' : ''}">
       <div class="row-main">
         <div>
           <select onchange="updateRowField(${i},'categoria',this.value)">
-            <optgroup label="Pagos fijos">
-              ${FIXED_CATEGORIES.map(c => `<option value="${escapeHTML(c)}" ${c === r.categoria ? 'selected' : ''}>${escapeHTML(labelOf(c))}</option>`).join('')}
-            </optgroup>
+            ${fixedCats.length > 0 ? `<optgroup label="Pagos fijos">
+              ${fixedCats.map(c => `<option value="${escapeHTML(c)}" ${c === r.categoria ? 'selected' : ''}>${escapeHTML(labelOf(c))}</option>`).join('')}
+            </optgroup>` : ''}
             <optgroup label="Variables / Personalizados">
               ${varCats.map(c => `<option value="${escapeHTML(c)}" ${c === r.categoria ? 'selected' : ''}>${escapeHTML(labelOf(c))}</option>`).join('')}
             </optgroup>
@@ -1165,7 +1199,10 @@ function renderApp() {
 
       <div class="summary-grid">
         <div class="summary-stat">
-          <span class="stat-label">Sueldo quincenal</span>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:4px">
+            <span class="stat-label">Sueldo quincenal</span>
+            <button type="button" onclick="fixDefaultSueldo()" title="Fijar este monto como sueldo por defecto" style="background:var(--primary-soft);border:1px solid rgba(99,102,241,0.3);color:#a5b4fc;font-size:10px;font-weight:600;padding:1px 6px;border-radius:6px;cursor:pointer">📌 Fijar</button>
+          </div>
           <input class="sueldo-input" type="number" value="${state.sueldo}" oninput="onSueldoInput(this.value)" />
         </div>
         <div class="summary-stat">
@@ -1184,12 +1221,14 @@ function renderApp() {
       </div>
     </div>
 
+    ${fixedStatus.length > 0 ? `
     <!-- Listado de Pagos Fijos Pendientes -->
     <div class="section-header">
       <div class="section-title">📌 Pagos fijos pendientes</div>
       <span class="badge-count ${pendingCount === 0 ? 'done' : 'pending'}">${doneCount}/${fixedStatus.length} listos</span>
     </div>
     <div id="fixed-list">${fixedHTML}</div>
+    ` : ''}
 
     <!-- Pagos recurrentes de la quincena -->
     <div class="section-header">
