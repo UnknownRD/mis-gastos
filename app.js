@@ -60,7 +60,7 @@ function isOwner() {
 
 function userKey(base) {
   const email = (state.user?.email || '').toLowerCase();
-  return email ? `${base}_${email}` : base;
+  return `${base}_${email || 'guest'}`;
 }
 
 function loadUserCustomCategories() {
@@ -83,17 +83,23 @@ function saveUserCustomCategories() {
 
 async function findExistingAppSheetInDrive() {
   const token = getAccessToken();
-  if (!token) return null;
+  if (!token) return { id: null, driveApiDisabled: false };
   try {
-    const q = encodeURIComponent("name='Mis Pagos Recurrentes' and mimeType='application/vnd.google-apps.spreadsheet' and trashed=false");
-    const res = await fetch(`https://www.googleapis.com/drive/v3/files?q=${q}&fields=files(id,name)&orderBy=modifiedTime desc`, {
+    // Con scope drive.file, Google solo lista hojas creadas o abiertas por esta app (aunque le hayan cambiado el nombre)
+    const q = encodeURIComponent("mimeType='application/vnd.google-apps.spreadsheet' and trashed=false");
+    const res = await fetch(`https://www.googleapis.com/drive/v3/files?q=${q}&fields=files(id,name)&orderBy=modifiedTime desc&pageSize=10`, {
       headers: { Authorization: `Bearer ${token}` },
     });
-    if (!res.ok) return null;
+    if (res.status === 403) {
+      return { id: null, driveApiDisabled: true };
+    }
+    if (!res.ok) return { id: null, driveApiDisabled: false };
     const data = await res.json();
-    return data.files?.[0]?.id || null;
+    const files = data.files || [];
+    const exact = files.find(f => f.name === 'Mis Pagos Recurrentes') || files[0];
+    return { id: exact?.id || null, name: exact?.name || null, driveApiDisabled: false };
   } catch {
-    return null;
+    return { id: null, driveApiDisabled: false };
   }
 }
 
