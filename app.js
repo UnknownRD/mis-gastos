@@ -78,6 +78,8 @@ async function findExistingAppSheetInDrive() {
     return null;
   }
 }
+
+function getDefaultSueldo() {
   const saved = localStorage.getItem(userKey('default_sueldo'));
   if (saved !== null && !isNaN(parseFloat(saved))) return parseFloat(saved);
   return isOwner() ? DEFAULT_SUELDO : 0;
