@@ -1424,6 +1424,7 @@ function showAuth() {
   document.getElementById('choose-sheet-screen')?.classList.add('hidden');
   document.getElementById('app-screen').classList.add('hidden');
   document.getElementById('user-info').classList.add('hidden');
+  document.getElementById('creator-footer')?.classList.remove('with-bottom-bar');
 }
 
 function showSetup() {
@@ -1431,6 +1432,7 @@ function showSetup() {
   document.getElementById('setup-screen').classList.remove('hidden');
   document.getElementById('choose-sheet-screen')?.classList.add('hidden');
   document.getElementById('app-screen').classList.add('hidden');
+  document.getElementById('creator-footer')?.classList.remove('with-bottom-bar');
   const sidEl = document.getElementById('input-sheet-id');
   const snameEl = document.getElementById('input-sheet-name');
   const cidEl = document.getElementById('input-client-id');
@@ -1444,6 +1446,7 @@ function showChooseSheet(driveApiDisabled = false) {
   document.getElementById('setup-screen').classList.add('hidden');
   document.getElementById('app-screen').classList.add('hidden');
   document.getElementById('choose-sheet-screen')?.classList.remove('hidden');
+  document.getElementById('creator-footer')?.classList.remove('with-bottom-bar');
   const label = document.getElementById('choose-sheet-user');
   if (label) {
     const emailTxt = state.user?.email ? `Sesión iniciada como ${state.user.email}` : 'Sesión iniciada';
@@ -1458,6 +1461,7 @@ function showApp() {
   document.getElementById('setup-screen').classList.add('hidden');
   document.getElementById('choose-sheet-screen')?.classList.add('hidden');
   document.getElementById('app-screen').classList.remove('hidden');
+  document.getElementById('creator-footer')?.classList.add('with-bottom-bar');
   if (state.user) {
     document.getElementById('user-info').classList.remove('hidden');
     const avatar = document.getElementById('user-avatar');

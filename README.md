@@ -154,3 +154,9 @@ git push origin main
 ```
 
 > **Tip:** Al modificar `index.html`, `app.js` o `styles.css`, actualiza el parámetro `?v=XX` en `index.html` y `CACHE_NAME` en `sw.js` para que los teléfonos descarguen la nueva versión de inmediato.
+
+---
+
+## 👨‍💻 Autor
+
+Creado por **[UnknownRD](https://github.com/UnknownRD)**
