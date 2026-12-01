@@ -112,7 +112,13 @@ function getDefaultSueldo() {
 function fixDefaultSueldo() {
   const val = parseFloat(state.sueldo) || 0;
   localStorage.setItem(userKey('default_sueldo'), String(val));
+  renderApp();
   showToast(`Sueldo quincenal fijado en RD$ ${fmt(val)} 📌`);
+}
+
+function dismissOnboarding() {
+  localStorage.setItem(userKey('hide_onboarding'), '1');
+  renderApp();
 }
 
 function getFixedCategories() {
@@ -1253,11 +1259,37 @@ function renderApp() {
     `;
   }).join('');
 
+  const hasFixedSueldo = localStorage.getItem(userKey('default_sueldo')) !== null || (isOwner() && state.sueldo > 0);
+  const hasFixedCats = fixedStatus.length > 0;
+  const hasAnySavedRow = Array.isArray(state.sheetRows) && state.sheetRows.length > 0;
+  const hideOnboarding = localStorage.getItem(userKey('hide_onboarding')) === '1';
+  const showOnboarding = !hideOnboarding && (!hasFixedSueldo || !hasFixedCats) && !hasAnySavedRow;
+
   app.innerHTML = `
     ${state.sheetError ? `
       <div style="background:var(--danger-soft);border:1px solid rgba(239,68,68,0.4);color:#fca5a5;border-radius:12px;padding:10px 12px;margin-bottom:12px;font-size:12px;display:flex;align-items:center;justify-content:space-between;gap:8px">
         <span>⚠️ <strong>Error de sincronización:</strong> ${escapeHTML(state.sheetError)}</span>
         <button class="btn-secondary" style="padding:4px 10px;font-size:11px" onclick="onSignedIn()">🔄 Reintentar</button>
+      </div>
+    ` : ''}
+    ${showOnboarding ? `
+      <div class="onboarding-card">
+        <div class="onboarding-head">
+          <h3>👋 Primeros pasos</h3>
+          <button type="button" onclick="dismissOnboarding()" style="background:none;border:none;color:var(--muted);font-size:11px;cursor:pointer">Ocultar ✕</button>
+        </div>
+        <div class="onboarding-steps">
+          <div class="onboarding-step ${hasFixedSueldo ? 'done' : ''}">
+            <span>${hasFixedSueldo ? '✅' : '1.'} Escribe tu sueldo abajo y toca <strong>📌 Fijar</strong></span>
+          </div>
+          <div class="onboarding-step ${hasFixedCats ? 'done' : ''}">
+            <span>${hasFixedCats ? '✅' : '2.'} Configura tus pagos fijos</span>
+            ${!hasFixedCats ? `<button type="button" class="btn-pay-fixed" onclick="openFixedModal()">+ Configurar</button>` : ''}
+          </div>
+          <div class="onboarding-step">
+            <span>3. Agrega tus pagos, marca <strong>Listo/Pendiente</strong> y toca <strong>💾 Guardar</strong></span>
+          </div>
+        </div>
       </div>
     ` : ''}
     <!-- Selector de quincena -->
@@ -1406,7 +1438,7 @@ function renderApp() {
     <div id="bottom-bar">
       <div class="bottom-inner">
         <button class="btn-primary" onclick="addRow()">+ Agregar</button>
-        <button class="btn-secondary" onclick="applyAllLasts()" title="Autocompletar vacíos">↩</button>
+        <button class="btn-secondary" onclick="applyAllLasts()" title="Rellenar con los últimos montos">↩ Últimos</button>
         <button class="btn-primary btn-save" onclick="saveToSheet()" ${state.saving ? 'disabled' : ''}>
           ${state.saving ? '⏳ Guardando…' : '💾 Guardar'}
         </button>
@@ -1968,11 +2000,20 @@ function jsArg(str) {
   return escapeHTML(String(str).replace(/\\/g, '\\\\').replace(/'/g, "\\'"));
 }
 
+function openHelpModal() {
+  document.getElementById('help-modal')?.classList.remove('hidden');
+}
+
+function closeHelpModal() {
+  document.getElementById('help-modal')?.classList.add('hidden');
+}
+
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape') {
     closeSheetModal();
     closeColumnsModal();
     closeFixedModal();
+    closeHelpModal();
   }
 });
 

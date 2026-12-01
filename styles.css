@@ -511,6 +511,24 @@ body {
 }
 @keyframes spin { to { transform: rotate(360deg); } }
 
+/* ── Onboarding Banner (nuevos usuarios) ── */
+.onboarding-card {
+  background: linear-gradient(145deg, rgba(99, 102, 241, 0.14), rgba(16, 185, 129, 0.08));
+  border: 1px solid rgba(99, 102, 241, 0.35);
+  border-radius: 14px; padding: 14px; margin-bottom: 14px;
+}
+.onboarding-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px;
+}
+.onboarding-head h3 { font-size: 13px; font-weight: 700; color: var(--text); }
+.onboarding-steps { display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: var(--muted); }
+.onboarding-step {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  background: rgba(9, 13, 22, 0.45); border: 1px solid var(--border);
+  border-radius: 9px; padding: 7px 10px;
+}
+.onboarding-step.done { opacity: 0.65; border-color: rgba(16, 185, 129, 0.35); }
+
 .hidden { display: none !important; }
 
 /* ── Responsive Móvil (Teléfonos) ── */
