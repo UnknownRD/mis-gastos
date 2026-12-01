@@ -13,7 +13,44 @@ if ('serviceWorker' in navigator) {
   });
 }
 
-// ── Iconos SVG reutilizables ─────────────────────────────────────
+// ── Iconos SVG modernos (estilo Lucide, trazo limpio) ────────────
+const Svg = ({ d, size = 15, extra = null }) => html`
+  <svg width=${size} height=${size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style=${{ flexShrink: 0 }}>
+    ${Array.isArray(d) ? d.map((p, i) => html`<path key=${i} d=${p} />`) : (d ? html`<path d=${d} />` : null)}
+    ${extra}
+  </svg>
+`;
+
+const Ico = {
+  Sun: ({ size = 14 }) => html`<${Svg} size=${size} d=${['M12 2v2', 'M12 20v2', 'm4.93 4.93 1.41 1.41', 'm17.66 17.66 1.41 1.41', 'M2 12h2', 'M20 12h2', 'm6.34 17.66-1.41 1.41', 'm19.07 4.93-1.41 1.41']} extra=${html`<circle cx="12" cy="12" r="4"/>`} />`,
+  Moon: ({ size = 14 }) => html`<${Svg} size=${size} d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" />`,
+  Help: ({ size = 13 }) => html`<${Svg} size=${size} d=${['M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3', 'M12 17h.01']} extra=${html`<circle cx="12" cy="12" r="10"/>`} />`,
+  Sync: ({ size = 13 }) => html`<${Svg} size=${size} d=${['M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8', 'M3 3v5h5', 'M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16', 'M16 16h5v5']} />`,
+  Sliders: ({ size = 13 }) => html`<${Svg} size=${size} d=${['M4 21v-7', 'M4 10V3', 'M12 21v-9', 'M12 8V3', 'M20 21v-5', 'M20 12V3', 'M2 14h4', 'M10 8h4', 'M18 16h4']} />`,
+  Table: ({ size = 13 }) => html`<${Svg} size=${size} d=${['M12 3v18', 'M3 9h18', 'M3 15h18']} extra=${html`<rect width="18" height="18" x="3" y="3" rx="2"/>`} />`,
+  Card: ({ size = 14 }) => html`<${Svg} size=${size} d="M2 10h20" extra=${html`<rect width="20" height="14" x="2" y="5" rx="2"/>`} />`,
+  Chart: ({ size = 14 }) => html`<${Svg} size=${size} d=${['M3 3v18h18', 'M18 17V9', 'M13 17V5', 'M8 17v-3']} />`,
+  Calendar: ({ size = 14 }) => html`<${Svg} size=${size} d=${['M8 2v4', 'M16 2v4', 'M3 10h18']} extra=${html`<rect width="18" height="18" x="3" y="4" rx="2"/>`} />`,
+  Pin: ({ size = 12 }) => html`<${Svg} size=${size} d=${['M12 17v5', 'M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z']} />`,
+  Plus: ({ size = 14 }) => html`<${Svg} size=${size} d=${['M5 12h14', 'M12 5v14']} />`,
+  Check: ({ size = 12 }) => html`<${Svg} size=${size} d="M20 6 9 17l-5-5" />`,
+  Clock: ({ size = 12 }) => html`<${Svg} size=${size} d="M12 6v6l4 2" extra=${html`<circle cx="12" cy="12" r="10"/>`} />`,
+  Undo: ({ size = 13 }) => html`<${Svg} size=${size} d=${['M3 7v6h6', 'M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13']} />`,
+  Save: ({ size = 14 }) => html`<${Svg} size=${size} d=${['M15.2 3a2 2 0 0 1 1.4.6l3.8 3.8a2 2 0 0 1 .6 1.4V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z', 'M17 21v-7a1 1 0 0 0-1-1H8a1 1 0 0 0-1 1v7', 'M7 3v4a1 1 0 0 0 1 1h7']} />`,
+  Trash: ({ size = 14 }) => html`<${Svg} size=${size} d=${['M3 6h18', 'M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6', 'M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2']} />`,
+  Copy: ({ size = 14 }) => html`<${Svg} size=${size} d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" extra=${html`<rect width="14" height="14" x="8" y="8" rx="2" ry="2"/>`} />`,
+  Download: ({ size = 14 }) => html`<${Svg} size=${size} d=${['M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4', 'm7 10 5 5 5-5', 'M12 15V3']} />`,
+  Search: ({ size = 14 }) => html`<${Svg} size=${size} d="m21 21-4.3-4.3" extra=${html`<circle cx="11" cy="11" r="8"/>`} />`,
+  Note: ({ size = 13 }) => html`<${Svg} size=${size} d=${['M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z', 'M14 2v4a2 2 0 0 0 2 2h4', 'M10 9H8', 'M16 13H8', 'M16 17H8']} />`,
+  List: ({ size = 13 }) => html`<${Svg} size=${size} d=${['M8 6h13', 'M8 12h13', 'M8 18h13', 'M3 6h.01', 'M3 12h.01', 'M3 18h.01']} />`,
+  Shuffle: ({ size = 13 }) => html`<${Svg} size=${size} d=${['M16 3h5v5', 'M4 20 21 3', 'M21 16v5h-5', 'M15 15l6 6', 'M4 4l5 5']} />`,
+  Link: ({ size = 14 }) => html`<${Svg} size=${size} d=${['M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71', 'M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71']} />`,
+  Alert: ({ size = 14 }) => html`<${Svg} size=${size} d=${['m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3', 'M12 9v4', 'M12 17h.01']} />`,
+  ChevL: ({ size = 14 }) => html`<${Svg} size=${size} d="m15 18-6-6 6-6" />`,
+  ChevR: ({ size = 14 }) => html`<${Svg} size=${size} d="m9 18 6-6-6-6" />`,
+  Close: ({ size = 13 }) => html`<${Svg} size=${size} d=${['M18 6 6 18', 'm6 6 12 12']} />`,
+};
+
 function GoogleIcon() {
   return html`
     <svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true">
@@ -36,14 +73,13 @@ function GitHubIcon() {
 // ── Componente Principal App ─────────────────────────────────────
 function App() {
   const [theme, setTheme] = useState(() => localStorage.getItem('app_theme') || 'dark');
-  const [screen, setScreen] = useState('auth'); // 'auth' | 'setup' | 'choose' | 'app'
-  const [activeTab, setActiveTab] = useState('pagos'); // 'pagos' | 'analisis' | 'historico'
+  const [screen, setScreen] = useState('auth');
+  const [activeTab, setActiveTab] = useState('pagos');
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [toast, setToast] = useState({ show: false, msg: '', type: 'success' });
   const toastTimerRef = useRef(null);
 
-  // Config & Auth
   const [config, setConfig] = useState({
     CLIENT_ID: localStorage.getItem('gcp_client_id') || SC.DEFAULT_CONFIG.CLIENT_ID,
     SHEET_ID: localStorage.getItem('sheet_id') || SC.DEFAULT_CONFIG.SHEET_ID,
@@ -52,7 +88,6 @@ function App() {
   const [user, setUser] = useState(null);
   const [driveApiDisabled, setDriveApiDisabled] = useState(false);
 
-  // Datos de Google Sheets y estado de quincena
   const [sheetRows, setSheetRows] = useState(null);
   const [sheetHeaders, setSheetHeaders] = useState(null);
   const [sheetGid, setSheetGid] = useState(null);
@@ -69,9 +104,7 @@ function App() {
   const [notas, setNotas] = useState('');
   const [onboardingHidden, setOnboardingHidden] = useState(false);
   const [sueldoFixedFlag, setSueldoFixedFlag] = useState(false);
-
-  // Modales
-  const [modal, setModal] = useState(null); // null | 'sheet' | 'cols' | 'fixed' | 'help'
+  const [modal, setModal] = useState(null);
 
   const showToast = useCallback((msg, type = 'success') => {
     clearTimeout(toastTimerRef.current);
@@ -81,7 +114,6 @@ function App() {
     }, 3000);
   }, []);
 
-  // Aplicar tema claro / oscuro
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
     localStorage.setItem('app_theme', theme);
@@ -89,24 +121,19 @@ function App() {
     if (metaTheme) metaTheme.setAttribute('content', theme === 'light' ? '#f1f5f9' : '#090d16');
   }, [theme]);
 
-  // Cerrar modales con Escape
   useEffect(() => {
-    const onKey = e => {
-      if (e.key === 'Escape') setModal(null);
-    };
+    const onKey = e => { if (e.key === 'Escape') setModal(null); };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
   const userEmail = (user?.email || '').toLowerCase();
-  const ownerFlag = SC.isOwnerEmail(userEmail);
 
   const { fixedCats: activeFixedCats, varCats, allCats } = useMemo(
     () => SC.computeCategories(userEmail, fixedCats, customCats),
     [userEmail, fixedCats, customCats]
   );
 
-  // Cargar filas de un periodo desde datos en memoria
   const applyPeriodData = useCallback((targetDate, rowsData, headersMap, colorsMap, allCategories, email) => {
     const nextRows = [];
     let nextNotas = '';
@@ -136,7 +163,6 @@ function App() {
     setSueldo(nextSueldo);
   }, []);
 
-  // Leer todo el Sheet desde Google Sheets API
   const fetchSheetData = useCallback(async (sheetId, sheetName, email, curFixed, curCustom) => {
     const tryRead = async name => {
       const range = `'${name.replace(/'/g, "''")}'!A1:Z`;
@@ -193,7 +219,6 @@ function App() {
       localStorage.setItem(SC.userKeyFor(email, 'custom_categories'), JSON.stringify(nextCustom));
     }
 
-    // Leer sheetId numérico y colores de celdas
     let nextGid = null;
     let nextColors = {};
     try {
@@ -218,7 +243,6 @@ function App() {
       console.warn('Colores de celda:', e);
     }
 
-    // Calcular últimos montos
     const allCatsList = SC.computeCategories(email, curFixed, nextCustom).allCats;
     const cachedLast = localStorage.getItem(SC.userKeyFor(email, 'last_amounts'));
     const nextLast = cachedLast
@@ -240,7 +264,6 @@ function App() {
     };
   }, [showToast]);
 
-  // Proceso de inicio de sesión
   const completeSignIn = useCallback(async (overrideSheetId = null, overrideSheetName = null) => {
     const token = SC.getAccessToken();
     if (!token) { setScreen('auth'); return; }
@@ -315,7 +338,7 @@ function App() {
         setLastAmounts(fetched.nextLast);
         applyPeriodData(period.date, fetched.dataRows, fetched.parsedMap, fetched.nextColors, fetched.allCatsList, email);
         setScreen('app');
-        showToast(`¡Hola, ${profile?.given_name || profile?.name || 'bienvenido'}! ✅`);
+        showToast(`Bienvenido, ${profile?.given_name || profile?.name || 'usuario'}`);
       } catch (e) {
         if (e.status === 401) {
           SC.clearTokenData();
@@ -332,7 +355,6 @@ function App() {
     }
   }, [user, period.date, config.CLIENT_ID, fetchSheetData, applyPeriodData, showToast]);
 
-  // Boot: capturar token de hash o sesión guardada
   useEffect(() => {
     if (!config.CLIENT_ID || !config.SHEET_ID) {
       setScreen('setup');
@@ -347,7 +369,6 @@ function App() {
     }
   }, []);
 
-  // ── Acciones principales ─────────────────────────────────────────
   const handleSignIn = () => {
     if (!config.CLIENT_ID || !config.SHEET_ID) { setScreen('setup'); return; }
     SC.startRedirectSignIn(config.CLIENT_ID);
@@ -385,7 +406,7 @@ function App() {
       setLastAmounts(fetched.nextLast);
       applyPeriodData(period.date, fetched.dataRows, fetched.parsedMap, fetched.nextColors, fetched.allCatsList, userEmail);
       setSheetError(null);
-      showToast('Todo sincronizado con Google Sheets ✅');
+      showToast('Sincronizado con Google Sheets');
     } catch (e) {
       if (e.status === 401) { SC.clearTokenData(); SC.startRedirectSignIn(config.CLIENT_ID); return; }
       const msg = e?.result?.error?.message || e.message || 'Error al sincronizar';
@@ -423,7 +444,7 @@ function App() {
     const val = parseFloat(sueldo) || 0;
     localStorage.setItem(SC.userKeyFor(userEmail, 'default_sueldo'), String(val));
     setSueldoFixedFlag(true);
-    showToast(`Sueldo quincenal fijado en RD$ ${SC.fmt(val)} 📌`);
+    showToast(`Sueldo quincenal fijado en RD$ ${SC.fmt(val)}`);
   };
 
   const ensureColumnInSheet = async (colName, curHeaders, curMap, curRows, curColors, curGid) => {
@@ -511,7 +532,7 @@ function App() {
     try {
       setLoading(true);
       await ensureColumnInSheet(name, sheetHeaders, colMap, sheetRows, sheetColors, sheetGid);
-      showToast(markFixed ? `Pago fijo "${name}" agregado 📌` : `Columna "${name}" creada en Google Sheet ✅`);
+      showToast(markFixed ? `Pago fijo "${name}" agregado` : `Columna "${name}" creada en Google Sheet`);
     } catch (e) {
       console.warn(e);
       showToast(`Campo "${name}" agregado (se sincronizará al guardar)`);
@@ -540,13 +561,13 @@ function App() {
     } else {
       handleAddRow(cat, 'listo');
     }
-    showToast(`${SC.labelOf(cat)} agregado como listo ✓`);
+    showToast(`${SC.labelOf(cat)} agregado como listo`);
   };
 
   const handleApplyAllLasts = () => {
     if (rows.length === 0) {
       if (activeFixedCats.length === 0) {
-        showToast('Primero configura tus pagos fijos 📌');
+        showToast('Primero configura tus pagos fijos');
         setModal('fixed');
         return;
       }
@@ -556,7 +577,7 @@ function App() {
         monto: lastAmounts[cat] != null ? String(lastAmounts[cat]) : '',
         estado: 'pendiente',
       })));
-      showToast('Pagos fijos cargados con su último monto ↩');
+      showToast('Pagos fijos cargados con su último monto');
       return;
     }
     let updated = 0;
@@ -567,7 +588,7 @@ function App() {
       }
       return r;
     }));
-    showToast(updated > 0 ? `Últimos montos aplicados (${updated}) ↩` : 'No hay últimos montos para estas categorías');
+    showToast(updated > 0 ? `Últimos montos aplicados (${updated})` : 'No hay últimos montos para estas categorías');
   };
 
   const handleSaveToSheet = async () => {
@@ -687,7 +708,7 @@ function App() {
       setSheetColors(refreshed.nextColors);
       setCustomCats(refreshed.nextCustom);
       setLastAmounts(refreshed.nextLast);
-      showToast('✅ Guardado con colores en Sheet');
+      showToast('Guardado correctamente en Google Sheets');
     } catch (e) {
       if (e.status === 401) { SC.clearTokenData(); SC.startRedirectSignIn(config.CLIENT_ID); return; }
       console.error(e);
@@ -738,7 +759,7 @@ function App() {
 
       setSheetHeaders(headers);
       setColMap(SC.buildColMap(headers));
-      showToast(`Renombrado a "${cleanNew}" ✅`);
+      showToast(`Renombrado a "${cleanNew}"`);
     } catch (e) {
       showToast(e?.result?.error?.message || 'Error al renombrar columna', 'error');
     } finally {
@@ -780,7 +801,7 @@ function App() {
       setColMap(refreshed.parsedMap);
       setSheetRows(refreshed.dataRows);
       setSheetColors(refreshed.nextColors);
-      showToast(`Columna "${colName}" eliminada ✅`);
+      showToast(`Columna "${colName}" eliminada`);
     } catch (e) {
       showToast(e?.result?.error?.message || 'Error al eliminar columna', 'error');
     } finally {
@@ -788,7 +809,6 @@ function App() {
     }
   };
 
-  // ── Datos calculados ─────────────────────────────────────────────
   const total = useMemo(
     () => rows.reduce((s, r) => r.categoria === 'Dólares' ? s : s + (parseFloat(r.monto) || 0), 0),
     [rows]
@@ -824,17 +844,16 @@ function App() {
     return list;
   }, [sheetRows, allCats, colMap]);
 
-  // Exportar WhatsApp / CSV
   const handleCopySummary = () => {
     const lines = [
-      `💸 *Pagos — ${period.label}*`,
-      ...rows.map(r => `• ${SC.labelOf(r.categoria)}: ${r.categoria === 'Dólares' ? 'USD' : 'RD$'} ${SC.fmt(parseFloat(r.monto) || 0)} (${r.estado === 'listo' ? '✓ Listo' : '⏳ Pendiente'})`),
+      `Pagos — ${period.label}`,
+      ...rows.map(r => `• ${SC.labelOf(r.categoria)}: ${r.categoria === 'Dólares' ? 'USD' : 'RD$'} ${SC.fmt(parseFloat(r.monto) || 0)} (${r.estado === 'listo' ? 'Listo' : 'Pendiente'})`),
       `─────────────`,
       `Total: RD$ ${SC.fmt(total)}`,
       `Restante: RD$ ${SC.fmt(restante)}`,
     ];
     navigator.clipboard?.writeText(lines.join('\n')).then(
-      () => showToast('Resumen copiado para WhatsApp 📋'),
+      () => showToast('Resumen copiado al portapapeles'),
       () => showToast('No se pudo copiar al portapapeles', 'error')
     );
   };
@@ -854,10 +873,9 @@ function App() {
     a.download = `pagos-${period.date}.csv`;
     a.click();
     URL.revokeObjectURL(url);
-    showToast('CSV descargado ⬇');
+    showToast('Archivo CSV descargado');
   };
 
-  // ── Render ───────────────────────────────────────────────────────
   return html`
     <div id="topbar">
       <div class="brand">
@@ -866,13 +884,21 @@ function App() {
       </div>
       <div id="user-info" style=${{ display: 'flex', alignItems: 'center', gap: '6px' }}>
         <button type="button" class="btn-theme" onClick=${() => setTheme(t => t === 'dark' ? 'light' : 'dark')} title="Cambiar tema">
-          ${theme === 'dark' ? '☀️' : '🌙'}
+          ${theme === 'dark' ? html`<${Ico.Sun} />` : html`<${Ico.Moon} />`}
         </button>
         ${screen === 'app' && html`
-          <button id="btn-help" type="button" onClick=${() => setModal('help')} class="btn-top-sync" title="Cómo funciona la app">❓ Ayuda</button>
-          <button id="btn-sync-all" type="button" onClick=${handleSyncAll} class="btn-top-sync" title="Sincronizar todo">🔄 Sincronizar</button>
-          <button id="btn-cols-menu" type="button" onClick=${() => setModal('cols')} class="btn-top-cols" title="Gestionar columnas">⚙️ Columnas</button>
-          <button id="btn-open-sheet" type="button" onClick=${() => setModal('sheet')} class="btn-top-sheet" title="Ver hoja aquí">📊 Sheet</button>
+          <button id="btn-help" type="button" onClick=${() => setModal('help')} class="btn-top-sync" title="Cómo funciona la app">
+            <${Ico.Help} /> <span>Ayuda</span>
+          </button>
+          <button id="btn-sync-all" type="button" onClick=${handleSyncAll} class="btn-top-sync" title="Sincronizar todo">
+            <${Ico.Sync} /> <span>Sincronizar</span>
+          </button>
+          <button id="btn-cols-menu" type="button" onClick=${() => setModal('cols')} class="btn-top-cols" title="Gestionar columnas">
+            <${Ico.Sliders} /> <span>Columnas</span>
+          </button>
+          <button id="btn-open-sheet" type="button" onClick=${() => setModal('sheet')} class="btn-top-sheet" title="Ver hoja aquí">
+            <${Ico.Table} /> <span>Sheet</span>
+          </button>
           ${user?.picture && html`<img id="user-avatar" src=${user.picture} alt="" onError=${e => { e.currentTarget.style.display = 'none'; }} />`}
           <span id="user-name" style=${{ fontSize: '12px', color: 'var(--muted)', fontWeight: 500 }}>${user?.given_name || user?.name || ''}</span>
           <button id="btn-signout" onClick=${handleSignOut}>Salir</button>
@@ -899,7 +925,7 @@ function App() {
           localStorage.setItem('sheet_name', nextCfg.SHEET_NAME);
           setConfig(nextCfg);
           setScreen('auth');
-          showToast('Configuración guardada ✅');
+          showToast('Configuración guardada');
         }}
         onError=${msg => showToast(msg, 'error')}
       />
@@ -910,19 +936,19 @@ function App() {
         <div class="auth-card">
           <img src="icons/icon-192.png" alt="Logo" class="auth-logo" style=${{ objectFit: 'cover' }} />
           <h2>Pagos Recurrentes</h2>
-          <p>Controla tus pagos fijos y variables por quincena, sincronizados directamente con tu Google Sheet.</p>
+          <p>Control de pagos fijos y variables por quincena, sincronizado directamente con Google Sheets.</p>
           <div style=${{ textAlign: 'left', width: '100%', background: 'var(--surface-2)', border: '1px solid var(--border)', borderRadius: '12px', padding: '10px 12px', fontSize: '12px', color: 'var(--muted)', lineHeight: 1.65 }}>
-            <div>1. Inicia sesión con tu cuenta Google</div>
-            <div>2. Crea tu hoja en Drive en 1 clic (o conecta la tuya)</div>
-            <div>3. La app recuerda tus últimos montos automáticamente</div>
+            <div>1. Inicia sesión con tu cuenta de Google</div>
+            <div>2. Crea tu hoja en Drive o conecta una existente</div>
+            <div>3. Autocompletado automático de últimos montos</div>
           </div>
           <button id="btn-signin" onClick=${handleSignIn}>
             <${GoogleIcon} /> Continuar con Google
           </button>
-          <button onClick=${() => setScreen('setup')} style=${{ background: 'none', border: 'none', color: 'var(--muted)', fontSize: '12px', cursor: 'pointer', textDecoration: 'underline' }}>
-            ⚙ Configurar Sheet / Client ID
+          <button onClick=${() => setScreen('setup')} class="icon-inline" style=${{ background: 'none', border: 'none', color: 'var(--muted)', fontSize: '12px', cursor: 'pointer', textDecoration: 'underline' }}>
+            <${Ico.Sliders} size=${12} /> Configurar Sheet / Client ID
           </button>
-          <div style=${{ fontSize: '10px', color: 'var(--muted)', opacity: 0.6 }}>v46 · React 18</div>
+          <div style=${{ fontSize: '10px', color: 'var(--muted)', opacity: 0.6 }}>v47 · React 18</div>
         </div>
       </div>
     `}
@@ -938,7 +964,7 @@ function App() {
             localStorage.setItem(SC.userKeyFor(userEmail, 'sheet_id'), newId);
             localStorage.setItem(SC.userKeyFor(userEmail, 'sheet_name'), 'Hoja 2');
             await completeSignIn(newId, 'Hoja 2');
-            showToast('¡Hoja creada en tu Google Drive! ✅');
+            showToast('Hoja creada en tu Google Drive');
           } catch (e) {
             showToast(e.message || 'Error al crear la hoja', 'error');
           } finally {
@@ -959,28 +985,32 @@ function App() {
       <div id="app-screen">
         ${sheetError && html`
           <div style=${{ background: 'var(--danger-soft)', border: '1px solid rgba(239,68,68,0.4)', color: 'var(--danger)', borderRadius: '12px', padding: '10px 12px', marginBottom: '12px', fontSize: '12px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
-            <span>⚠️ <strong>Error:</strong> ${sheetError}</span>
-            <button class="btn-secondary" style=${{ padding: '4px 10px', fontSize: '11px' }} onClick=${handleSyncAll}>🔄 Reintentar</button>
+            <span class="icon-inline"><${Ico.Alert} /> <strong>Error:</strong> ${sheetError}</span>
+            <button class="btn-secondary icon-inline" style=${{ padding: '4px 10px', fontSize: '11px' }} onClick=${handleSyncAll}><${Ico.Sync} size=${12} /> Reintentar</button>
           </div>
         `}
 
-        <!-- Navegación por pestañas (React) -->
         <div class="seg-tabs">
-          <button type="button" class=${`seg-tab ${activeTab === 'pagos' ? 'active' : ''}`} onClick=${() => setActiveTab('pagos')}>💳 Pagos</button>
-          <button type="button" class=${`seg-tab ${activeTab === 'analisis' ? 'active' : ''}`} onClick=${() => setActiveTab('analisis')}>📊 Análisis</button>
-          <button type="button" class=${`seg-tab ${activeTab === 'historico' ? 'active' : ''}`} onClick=${() => setActiveTab('historico')}>📅 Histórico</button>
+          <button type="button" class=${`seg-tab ${activeTab === 'pagos' ? 'active' : ''}`} onClick=${() => setActiveTab('pagos')}>
+            <${Ico.Card} /> <span>Pagos</span>
+          </button>
+          <button type="button" class=${`seg-tab ${activeTab === 'analisis' ? 'active' : ''}`} onClick=${() => setActiveTab('analisis')}>
+            <${Ico.Chart} /> <span>Análisis</span>
+          </button>
+          <button type="button" class=${`seg-tab ${activeTab === 'historico' ? 'active' : ''}`} onClick=${() => setActiveTab('historico')}>
+            <${Ico.Calendar} /> <span>Histórico</span>
+          </button>
         </div>
 
-        <!-- Selector de quincena -->
         <div id="period-bar">
-          <button class="btn-period" onClick=${() => handleShiftPeriod(-1)} title="Quincena anterior">◀</button>
+          <button class="btn-period" onClick=${() => handleShiftPeriod(-1)} title="Quincena anterior"><${Ico.ChevL} /></button>
           <div class="period-center">
             <span id="period-label">${period.label}</span>
             ${period.date !== SC.getCurrentPeriod().date && html`
               <button class="btn-today" onClick=${handleGoToToday}>Hoy</button>
             `}
           </div>
-          <button class="btn-period" onClick=${() => handleShiftPeriod(1)} title="Quincena siguiente">▶</button>
+          <button class="btn-period" onClick=${() => handleShiftPeriod(1)} title="Quincena siguiente"><${Ico.ChevR} /></button>
         </div>
 
         ${activeTab === 'pagos' && html`
@@ -988,25 +1018,24 @@ function App() {
             ${!onboardingHidden && (!sueldoFixedFlag || fixedStatus.length === 0) && (!sheetRows || sheetRows.length === 0) && html`
               <div class="onboarding-card">
                 <div class="onboarding-head">
-                  <h3>👋 Primeros pasos</h3>
-                  <button type="button" onClick=${() => { localStorage.setItem(SC.userKeyFor(userEmail, 'hide_onboarding'), '1'); setOnboardingHidden(true); }} style=${{ background: 'none', border: 'none', color: 'var(--muted)', fontSize: '11px', cursor: 'pointer' }}>Ocultar ✕</button>
+                  <h3>Primeros pasos</h3>
+                  <button type="button" onClick=${() => { localStorage.setItem(SC.userKeyFor(userEmail, 'hide_onboarding'), '1'); setOnboardingHidden(true); }} style=${{ background: 'none', border: 'none', color: 'var(--muted)', fontSize: '11px', cursor: 'pointer' }}>Ocultar</button>
                 </div>
                 <div class="onboarding-steps">
                   <div class=${`onboarding-step ${sueldoFixedFlag ? 'done' : ''}`}>
-                    <span>${sueldoFixedFlag ? '✅' : '1.'} Escribe tu sueldo abajo y toca <strong>📌 Fijar</strong></span>
+                    <span>${sueldoFixedFlag ? 'Listo — ' : '1. '}Escribe tu sueldo abajo y toca <strong>Fijar</strong></span>
                   </div>
                   <div class=${`onboarding-step ${fixedStatus.length > 0 ? 'done' : ''}`}>
-                    <span>${fixedStatus.length > 0 ? '✅' : '2.'} Configura tus pagos fijos</span>
-                    ${fixedStatus.length === 0 && html`<button type="button" class="btn-pay-fixed" onClick=${() => setModal('fixed')}>+ Configurar</button>`}
+                    <span>${fixedStatus.length > 0 ? 'Listo — ' : '2. '}Configura tus pagos fijos</span>
+                    ${fixedStatus.length === 0 && html`<button type="button" class="btn-pay-fixed" onClick=${() => setModal('fixed')}>Configurar</button>`}
                   </div>
                   <div class="onboarding-step">
-                    <span>3. Agrega tus pagos, marca <strong>Listo/Pendiente</strong> y toca <strong>💾 Guardar</strong></span>
+                    <span>3. Agrega tus pagos, marca <strong>Listo / Pendiente</strong> y guarda</span>
                   </div>
                 </div>
               </div>
             `}
 
-            <!-- Resumen financiero -->
             <div id="summary-card">
               <div class="summary-hero">
                 <div>
@@ -1015,7 +1044,7 @@ function App() {
                 </div>
                 <div style=${{ textAlign: 'right' }}>
                   <span class=${`badge-count ${fixedStatus.filter(f => !f.isDone).length === 0 ? 'done' : 'pending'}`}>
-                    ${fixedStatus.filter(f => !f.isDone).length === 0 ? '✓ Fijos completos' : `${fixedStatus.filter(f => !f.isDone).length} fijos pendientes`}
+                    ${fixedStatus.filter(f => !f.isDone).length === 0 ? 'Fijos completos' : `${fixedStatus.filter(f => !f.isDone).length} fijos pendientes`}
                   </span>
                 </div>
               </div>
@@ -1024,7 +1053,9 @@ function App() {
                 <div class="summary-stat">
                   <div style=${{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '4px' }}>
                     <span class="stat-label">Sueldo quincenal</span>
-                    <button type="button" onClick=${handleFixSueldo} title="Fijar sueldo por defecto" style=${{ background: 'var(--primary-soft)', border: '1px solid rgba(99,102,241,0.3)', color: '#a5b4fc', fontSize: '10px', fontWeight: 600, padding: '2px 6px', borderRadius: '6px', cursor: 'pointer', whiteSpace: 'nowrap', flexShrink: 0 }}>📌 Fijar</button>
+                    <button type="button" class="icon-inline" onClick=${handleFixSueldo} title="Fijar sueldo por defecto" style=${{ background: 'var(--primary-soft)', border: '1px solid rgba(99,102,241,0.3)', color: '#a5b4fc', fontSize: '10px', fontWeight: 600, padding: '2px 6px', borderRadius: '6px', cursor: 'pointer', whiteSpace: 'nowrap', flexShrink: 0 }}>
+                      <${Ico.Pin} size=${10} /> Fijar
+                    </button>
                   </div>
                   <input class="sueldo-input" type="number" value=${sueldo} onInput=${e => setSueldo(e.target.value)} />
                 </div>
@@ -1044,17 +1075,16 @@ function App() {
               </div>
             </div>
 
-            <!-- Pagos fijos pendientes -->
             <div class="section-header">
-              <div class="section-title">📌 Pagos fijos pendientes</div>
+              <div class="section-title"><${Ico.Pin} size=${13} /> Pagos fijos pendientes</div>
               <div style=${{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                 ${fixedStatus.length > 0 && html`
                   <span class=${`badge-count ${fixedStatus.filter(f => !f.isDone).length === 0 ? 'done' : 'pending'}`}>
                     ${fixedStatus.filter(f => f.isDone).length}/${fixedStatus.length} listos
                   </span>
                 `}
-                <button type="button" onClick=${() => setModal('fixed')} style=${{ background: 'var(--primary-soft)', border: '1px solid rgba(99,102,241,0.35)', color: '#a5b4fc', fontSize: '11px', fontWeight: 600, padding: '3px 9px', borderRadius: '99px', cursor: 'pointer' }}>
-                  ${fixedStatus.length > 0 ? '⚙️ Editar fijos' : '+ Poner pagos fijos'}
+                <button type="button" class="icon-inline" onClick=${() => setModal('fixed')} style=${{ background: 'var(--primary-soft)', border: '1px solid rgba(99,102,241,0.35)', color: '#a5b4fc', fontSize: '11px', fontWeight: 600, padding: '3px 9px', borderRadius: '99px', cursor: 'pointer' }}>
+                  <${Ico.Sliders} size=${11} /> ${fixedStatus.length > 0 ? 'Editar fijos' : 'Poner pagos fijos'}
                 </button>
               </div>
             </div>
@@ -1067,8 +1097,8 @@ function App() {
                       <div class="fixed-last">Último: ${f.last != null ? `RD$ ${SC.fmt(f.last)}` : '—'}</div>
                     </div>
                     ${f.isDone
-                      ? html`<span class="fixed-done-tag">✓ Listo</span>`
-                      : html`<button class="btn-pay-fixed" onClick=${() => handlePayFixed(f.cat)}>+ Pagar</button>`
+                      ? html`<span class="fixed-done-tag icon-inline"><${Ico.Check} size=${11} /> Listo</span>`
+                      : html`<button class="btn-pay-fixed icon-inline" onClick=${() => handlePayFixed(f.cat)}><${Ico.Plus} size=${11} /> Pagar</button>`
                     }
                   </div>
                 `)}
@@ -1077,20 +1107,19 @@ function App() {
               <div style=${{ textAlign: 'center', color: 'var(--muted)', padding: '16px 12px', fontSize: '12px', background: 'var(--surface)', border: '1px dashed var(--border)', borderRadius: '14px', marginBottom: '14px' }}>
                 No tienes pagos fijos configurados todavía.
                 <div style=${{ marginTop: '8px' }}>
-                  <button class="btn-primary" style=${{ display: 'inline-flex', width: 'auto', padding: '7px 14px', fontSize: '12px' }} onClick=${() => setModal('fixed')}>📌 Poner pagos fijos</button>
+                  <button class="btn-primary icon-inline" style=${{ display: 'inline-flex', width: 'auto', padding: '7px 14px', fontSize: '12px' }} onClick=${() => setModal('fixed')}><${Ico.Pin} size=${12} /> Poner pagos fijos</button>
                 </div>
               </div>
             `}
 
-            <!-- Pagos recurrentes -->
             <div class="section-header">
-              <div class="section-title">💳 Pagos recurrentes</div>
+              <div class="section-title"><${Ico.Card} size=${13} /> Pagos recurrentes</div>
               <span class="badge-count">${rows.length} ítems</span>
             </div>
             <div id="rows-list">
               ${rows.length === 0 ? html`
                 <div style=${{ textAlign: 'center', color: 'var(--muted)', padding: '24px 12px', fontSize: '13px', background: 'var(--surface)', border: '1px dashed var(--border)', borderRadius: '14px' }}>
-                  No hay pagos agregados en esta quincena.<br/>Toca <strong>+ Pagar</strong> arriba en tus pagos fijos o <strong>+ Agregar</strong> abajo.
+                  No hay pagos agregados en esta quincena.<br/>Toca <strong>Pagar</strong> en tus pagos fijos o <strong>Agregar</strong> abajo.
                 </div>
               ` : rows.map((r, i) => {
                 const last = lastAmounts[r.categoria];
@@ -1135,17 +1164,17 @@ function App() {
                         />
                         ${last != null && html`
                           <div class="last-hint" onClick=${() => setRows(prev => prev.map((item, idx) => idx === i ? { ...item, monto: String(last) } : item))}>
-                            ↩ Último: ${SC.fmt(last)}
+                            <${Ico.Undo} size=${11} /> Último: ${SC.fmt(last)}
                           </div>
                         `}
                       </div>
-                      <button class="btn-delete" title="Eliminar" onClick=${() => setRows(prev => prev.filter((_, idx) => idx !== i))}>×</button>
+                      <button class="btn-delete" title="Eliminar" onClick=${() => setRows(prev => prev.filter((_, idx) => idx !== i))}><${Ico.Close} /></button>
                     </div>
                     <div class="row-footer">
-                      <span class="row-tag">${isFixed ? '📌 Fijo' : '🔀 Variable'}</span>
+                      <span class="row-tag icon-inline">${isFixed ? html`<${Ico.Pin} size=${10} /> Fijo` : html`<${Ico.Shuffle} size=${10} /> Variable`}</span>
                       <div class="row-status">
-                        <button class=${`status-pill ${curEstado === 'listo' ? 'active-listo' : ''}`} onClick=${() => setRows(prev => prev.map((item, idx) => idx === i ? { ...item, estado: 'listo' } : item))}>✓ Listo</button>
-                        <button class=${`status-pill ${curEstado === 'pendiente' ? 'active-pendiente' : ''}`} onClick=${() => setRows(prev => prev.map((item, idx) => idx === i ? { ...item, estado: 'pendiente' } : item))}>⏳ Pendiente</button>
+                        <button class=${`status-pill icon-inline ${curEstado === 'listo' ? 'active-listo' : ''}`} onClick=${() => setRows(prev => prev.map((item, idx) => idx === i ? { ...item, estado: 'listo' } : item))}><${Ico.Check} size=${11} /> Listo</button>
+                        <button class=${`status-pill icon-inline ${curEstado === 'pendiente' ? 'active-pendiente' : ''}`} onClick=${() => setRows(prev => prev.map((item, idx) => idx === i ? { ...item, estado: 'pendiente' } : item))}><${Ico.Clock} size=${11} /> Pendiente</button>
                       </div>
                     </div>
                   </div>
@@ -1153,9 +1182,8 @@ function App() {
               })}
             </div>
 
-            <!-- Otros pagos variables -->
             <div id="quick-add">
-              <div class="section-title" style=${{ margin: 0 }}>🔀 Otros pagos (Variables)</div>
+              <div class="section-title" style=${{ margin: 0 }}><${Ico.Shuffle} size=${13} /> Otros pagos (Variables)</div>
               <div id="quick-grid">
                 ${varCats.map(c => html`
                   <button key=${c} class="quick-btn" onClick=${() => handleAddRow(c)}>
@@ -1170,19 +1198,17 @@ function App() {
               </div>
             </div>
 
-            <!-- Notas -->
             <div class="section-header">
-              <div class="section-title">📝 Notas</div>
+              <div class="section-title"><${Ico.Note} /> Notas</div>
             </div>
-            <textarea id="notes-area" rows="2" placeholder="Ej: Tarjeta incluye 15 USD…" value=${notas} onInput=${e => setNotas(e.target.value)}></textarea>
+            <textarea id="notes-area" rows="2" placeholder="Notas adicionales de esta quincena…" value=${notas} onInput=${e => setNotas(e.target.value)}></textarea>
 
-            <!-- Barra inferior fija -->
             <div id="bottom-bar">
               <div class="bottom-inner">
-                <button class="btn-primary" onClick=${() => handleAddRow()}>+ Agregar</button>
-                <button class="btn-secondary" onClick=${handleApplyAllLasts} title="Rellenar con los últimos montos">↩ Últimos</button>
+                <button class="btn-primary" onClick=${() => handleAddRow()}><${Ico.Plus} /> Agregar</button>
+                <button class="btn-secondary" onClick=${handleApplyAllLasts} title="Rellenar con los últimos montos"><${Ico.Undo} /> Últimos</button>
                 <button class="btn-primary btn-save" onClick=${handleSaveToSheet} disabled=${saving}>
-                  ${saving ? '⏳ Guardando…' : '💾 Guardar'}
+                  <${Ico.Save} /> ${saving ? 'Guardando…' : 'Guardar'}
                 </button>
               </div>
             </div>
@@ -1215,7 +1241,6 @@ function App() {
       </div>
     `}
 
-    <!-- Modales -->
     ${modal === 'sheet' && html`
       <${SheetModal}
         sheetName=${config.SHEET_NAME}
@@ -1259,7 +1284,6 @@ function App() {
 
     ${modal === 'help' && html`<${HelpModal} onClose=${() => setModal(null)} />`}
 
-    <!-- Crédito del creador en todas las páginas -->
     <footer id="creator-footer" class=${`creator-footer ${screen === 'app' && activeTab === 'pagos' ? 'with-bottom-bar' : ''}`}>
       <a href="https://github.com/UnknownRD" target="_blank" rel="noopener noreferrer" class="creator-link" title="GitHub de UnknownRD">
         <${GitHubIcon} />
@@ -1286,8 +1310,8 @@ function SetupScreen({ config, onBack, onSave, onError }) {
   return html`
     <div id="setup-screen">
       <div style=${{ textAlign: 'center', padding: '16px 0 20px' }}>
-        <div style=${{ fontSize: '44px' }}>⚙️</div>
-        <h2 style=${{ fontSize: '18px', fontWeight: 700, marginTop: '8px' }}>Configuración inicial</h2>
+        <div style=${{ display: 'inline-flex', padding: '12px', borderRadius: '14px', background: 'var(--primary-soft)', color: 'var(--primary)' }}><${Ico.Sliders} size=${28} /></div>
+        <h2 style=${{ fontSize: '18px', fontWeight: 700, marginTop: '10px' }}>Configuración inicial</h2>
         <p style=${{ color: 'var(--muted)', fontSize: '12px', marginTop: '4px' }}>Conecta tu Google Sheet una sola vez</p>
       </div>
       <div class="setup-card">
@@ -1304,8 +1328,8 @@ function SetupScreen({ config, onBack, onSave, onError }) {
         <input type="text" value=${cid} onInput=${e => setCid(e.target.value)} placeholder="123456...apps.googleusercontent.com" />
       </div>
       <div style=${{ display: 'flex', gap: '8px' }}>
-        <button class="btn-secondary" style=${{ flex: 1 }} onClick=${onBack}>← Volver</button>
-        <button class="btn-primary" style=${{ flex: 2 }} onClick=${handleSave}>✅ Guardar y continuar</button>
+        <button class="btn-secondary" style=${{ flex: 1 }} onClick=${onBack}>Volver</button>
+        <button class="btn-primary" style=${{ flex: 2 }} onClick=${handleSave}>Guardar y continuar</button>
       </div>
     </div>
   `;
@@ -1317,30 +1341,30 @@ function ChooseSheetScreen({ user, driveApiDisabled, onCreateNew, onConnectExist
   return html`
     <div id="choose-sheet-screen" style=${{ padding: '20px 16px 40px', maxWidth: '520px', margin: '0 auto' }}>
       <div style=${{ textAlign: 'center', padding: '16px 0 20px' }}>
-        <div style=${{ fontSize: '44px' }}>📊</div>
-        <h2 style=${{ fontSize: '18px', fontWeight: 700, marginTop: '8px' }}>Conecta tu Hoja de Cálculo</h2>
+        <div style=${{ display: 'inline-flex', padding: '12px', borderRadius: '14px', background: 'var(--primary-soft)', color: 'var(--primary)' }}><${Ico.Table} size=${28} /></div>
+        <h2 style=${{ fontSize: '18px', fontWeight: 700, marginTop: '10px' }}>Conecta tu Hoja de Cálculo</h2>
         <p style=${{ color: 'var(--muted)', fontSize: '12px', marginTop: '4px' }}>
           ${user?.email ? `Sesión iniciada como ${user.email}` : 'Sesión iniciada'}
-          ${driveApiDisabled && html`<br/><span style=${{ color: 'var(--warning)' }}>💡 Activa "Google Drive API" en Google Cloud para detectar tu hoja en otros dispositivos.</span>`}
+          ${driveApiDisabled && html`<br/><span style=${{ color: 'var(--warning)' }}>Activa "Google Drive API" en Google Cloud para detectar tu hoja en otros dispositivos.</span>`}
         </p>
       </div>
       <div class="setup-card">
-        <h3>✨ Opción 1: Crear hoja nueva automáticamente</h3>
+        <h3>Opción 1: Crear hoja nueva automáticamente</h3>
         <p>Crea una hoja limpia en <strong>tu Google Drive</strong> (Fecha, Total, Sueldo, Restante y Notas).</p>
-        <button class="btn-primary" style=${{ width: '100%', marginTop: '12px' }} onClick=${onCreateNew}>✨ Crear mi hoja nueva ahora</button>
+        <button class="btn-primary" style=${{ width: '100%', marginTop: '12px' }} onClick=${onCreateNew}><${Ico.Plus} /> Crear hoja nueva</button>
       </div>
       <div class="setup-card">
-        <h3>🔗 Opción 2: Conectar una hoja que ya tienes</h3>
+        <h3>Opción 2: Conectar una hoja existente</h3>
         <input type="text" value=${sid} onInput=${e => setSid(e.target.value)} placeholder="https://docs.google.com/spreadsheets/d/..." />
         <input type="text" value=${sname} onInput=${e => setSname(e.target.value)} placeholder="Hoja 2" style=${{ marginTop: '8px' }} />
         <button class="btn-secondary" style=${{ width: '100%', marginTop: '10px' }} onClick=${() => {
           const m = sid.trim().match(/\/d\/([a-zA-Z0-9-_]+)/);
           onConnectExisting(m ? m[1] : sid.trim(), sname.trim() || 'Hoja 2');
-        }}>🔗 Conectar esta hoja</button>
+        }}><${Ico.Link} /> Conectar esta hoja</button>
       </div>
       <div style=${{ textAlign: 'center', marginTop: '12px' }}>
         <button onClick=${onSignOut} style=${{ background: 'none', border: 'none', color: 'var(--muted)', fontSize: '12px', cursor: 'pointer', textDecoration: 'underline' }}>
-          ← Cerrar sesión / Cambiar de cuenta Google
+          Cerrar sesión / Cambiar de cuenta Google
         </button>
       </div>
     </div>
@@ -1388,7 +1412,7 @@ function AnalyticsTab({ rows, total, sueldo, restante, historyEntries, onCopyWha
       </div>
 
       <div class="analytics-card">
-        <h3>📊 Distribución de esta quincena</h3>
+        <h3 class="icon-inline"><${Ico.Chart} /> Distribución de esta quincena</h3>
         ${breakdown.length === 0 ? html`
           <div style=${{ color: 'var(--muted)', fontSize: '12px', textAlign: 'center', padding: '16px' }}>Agrega pagos en la pestaña Pagos para ver la distribución.</div>
         ` : breakdown.map((item, idx) => html`
@@ -1405,7 +1429,7 @@ function AnalyticsTab({ rows, total, sueldo, restante, historyEntries, onCopyWha
       </div>
 
       <div class="analytics-card">
-        <h3>📈 Tendencia últimas ${recentTrend.length} quincenas</h3>
+        <h3 class="icon-inline"><${Ico.Calendar} /> Tendencia últimas ${recentTrend.length} quincenas</h3>
         ${recentTrend.length === 0 ? html`
           <div style=${{ color: 'var(--muted)', fontSize: '12px', textAlign: 'center', padding: '16px' }}>Sin histórico suficiente para graficar.</div>
         ` : html`
@@ -1429,8 +1453,8 @@ function AnalyticsTab({ rows, total, sueldo, restante, historyEntries, onCopyWha
       </div>
 
       <div class="export-row">
-        <button type="button" class="btn-secondary" style=${{ flex: 1 }} onClick=${onCopyWhatsApp}>📋 Copiar para WhatsApp</button>
-        <button type="button" class="btn-secondary" style=${{ flex: 1 }} onClick=${onDownloadCSV}>⬇ Exportar CSV</button>
+        <button type="button" class="btn-secondary" style=${{ flex: 1 }} onClick=${onCopyWhatsApp}><${Ico.Copy} /> Copiar resumen</button>
+        <button type="button" class="btn-secondary" style=${{ flex: 1 }} onClick=${onDownloadCSV}><${Ico.Download} /> Exportar CSV</button>
       </div>
     </div>
   `;
@@ -1449,7 +1473,7 @@ function HistoryTab({ period, rows, total, restante, lastAmounts, historyEntries
   return html`
     <div class="tab-panel" key="tab-historico">
       <div class="section-header">
-        <div class="section-title">📋 Resumen de esta quincena</div>
+        <div class="section-title"><${Ico.List} /> Resumen de esta quincena</div>
         <span class="badge-count">${period.label}</span>
       </div>
       <div class="history-card">
@@ -1498,15 +1522,16 @@ function HistoryTab({ period, rows, total, restante, lastAmounts, historyEntries
       </div>
 
       <div class="section-header">
-        <div class="section-title">📅 Histórico de quincenas</div>
+        <div class="section-title"><${Ico.Calendar} /> Histórico de quincenas</div>
         <span class="badge-count">${filteredHistory.length} registros</span>
       </div>
-      <div style=${{ marginBottom: '10px' }}>
+      <div class="input-search-wrap" style=${{ marginBottom: '10px' }}>
+        <${Ico.Search} />
         <input
           type="text"
           value=${query}
           onInput=${e => setQuery(e.target.value)}
-          placeholder="🔍 Buscar por fecha o concepto…"
+          placeholder="Buscar por fecha o concepto…"
           style=${{ width: '100%', background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: '10px', padding: '9px 12px', color: 'var(--text)', fontSize: '13px', outline: 'none' }}
         />
       </div>
@@ -1554,16 +1579,19 @@ function SheetModal({ sheetName, headers, rows, colors, activeDate, onRefresh, o
       <div class="sheet-modal-box">
         <div class="sheet-modal-head">
           <div>
-            <h3>📊 Hoja de cálculo <span class="badge-count" style=${{ marginLeft: '6px' }}>${sheetName}</span></h3>
+            <h3 class="icon-inline"><${Ico.Table} size=${16} /> Hoja de cálculo <span class="badge-count" style=${{ marginLeft: '6px' }}>${sheetName}</span></h3>
             <p style=${{ fontSize: '11px', color: 'var(--muted)' }}>Toca cualquier fila con fecha para editar esa quincena</p>
           </div>
           <div style=${{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-            <button class="btn-secondary" style=${{ padding: '6px 10px', fontSize: '12px' }} onClick=${onRefresh}>🔄</button>
-            <button class="btn-secondary" style=${{ padding: '6px 10px', fontSize: '12px' }} onClick=${onClose}>✕ Cerrar</button>
+            <button class="btn-secondary" style=${{ padding: '6px 10px', fontSize: '12px' }} onClick=${onRefresh} title="Actualizar"><${Ico.Sync} /></button>
+            <button class="btn-secondary" style=${{ padding: '6px 10px', fontSize: '12px' }} onClick=${onClose}><${Ico.Close} /> Cerrar</button>
           </div>
         </div>
         <div class="sheet-modal-toolbar">
-          <input type="text" value=${q} onInput=${e => setQ(e.target.value)} placeholder="🔍 Filtrar por fecha, nota o monto…" />
+          <div class="input-search-wrap">
+            <${Ico.Search} />
+            <input type="text" value=${q} onInput=${e => setQ(e.target.value)} placeholder="Filtrar por fecha, nota o monto…" />
+          </div>
         </div>
         <div class="sheet-modal-body">
           ${filtered.length === 0 ? html`
@@ -1623,14 +1651,14 @@ function ColumnsModal({ headers, onAdd, onRename, onDelete, onClose }) {
       <div class="sheet-modal-box" style=${{ maxWidth: '520px' }}>
         <div class="sheet-modal-head">
           <div>
-            <h3>⚙️ Gestionar columnas</h3>
+            <h3 class="icon-inline"><${Ico.Sliders} size=${16} /> Gestionar columnas</h3>
             <p style=${{ fontSize: '11px', color: 'var(--muted)' }}>Agrega, renombra o elimina columnas de tu Google Sheet</p>
           </div>
-          <button class="btn-secondary" style=${{ padding: '6px 10px', fontSize: '12px' }} onClick=${onClose}>✕ Cerrar</button>
+          <button class="btn-secondary" style=${{ padding: '6px 10px', fontSize: '12px' }} onClick=${onClose}><${Ico.Close} /> Cerrar</button>
         </div>
         <div class="sheet-modal-toolbar" style=${{ display: 'flex', gap: '8px' }}>
           <input id="new-col-name" type="text" value=${newName} onInput=${e => setNewName(e.target.value)} onKeyDown=${e => { if (e.key === 'Enter' && newName.trim()) { onAdd(newName); setNewName(''); } }} placeholder="Nombre de nueva columna (ej: Agua, Gimnasio)…" />
-          <button class="btn-primary" style=${{ flex: '0 0 auto', padding: '8px 14px' }} onClick=${() => { if (newName.trim()) { onAdd(newName); setNewName(''); } }}>+ Agregar</button>
+          <button class="btn-primary" style=${{ flex: '0 0 auto', padding: '8px 14px' }} onClick=${() => { if (newName.trim()) { onAdd(newName); setNewName(''); } }}><${Ico.Plus} /> Agregar</button>
         </div>
         <div class="sheet-modal-body" style=${{ padding: '12px 16px' }}>
           ${editableItems.length === 0 ? html`
@@ -1642,8 +1670,8 @@ function ColumnsModal({ headers, onAdd, onRename, onDelete, onClose }) {
                 value=${drafts[item.idx] !== undefined ? drafts[item.idx] : item.name}
                 onInput=${e => setDrafts(prev => ({ ...prev, [item.idx]: e.target.value }))}
               />
-              <button class="btn-secondary" style=${{ padding: '6px 10px', fontSize: '12px' }} onClick=${() => onRename(item.idx, drafts[item.idx] !== undefined ? drafts[item.idx] : item.name)}>💾 Guardar</button>
-              <button class="btn-delete" title="Eliminar columna" onClick=${() => onDelete(item.idx)}>🗑</button>
+              <button class="btn-secondary" style=${{ padding: '6px 10px', fontSize: '12px' }} onClick=${() => onRename(item.idx, drafts[item.idx] !== undefined ? drafts[item.idx] : item.name)}><${Ico.Save} size=${12} /> Guardar</button>
+              <button class="btn-delete" title="Eliminar columna" onClick=${() => onDelete(item.idx)}><${Ico.Trash} /></button>
             </div>
           `)}
         </div>
@@ -1661,18 +1689,18 @@ function FixedModal({ allCats, fixedCats, lastAmounts, onToggle, onAddFixed, onC
       <div class="sheet-modal-box" style=${{ maxWidth: '480px' }}>
         <div class="sheet-modal-head">
           <div>
-            <h3>📌 Configurar pagos fijos</h3>
+            <h3 class="icon-inline"><${Ico.Pin} size=${16} /> Configurar pagos fijos</h3>
             <p style=${{ fontSize: '11px', color: 'var(--muted)' }}>Elige cuáles son fijos o agrega uno nuevo</p>
           </div>
-          <button class="btn-secondary" style=${{ padding: '6px 10px', fontSize: '12px' }} onClick=${onClose}>✕ Listo</button>
+          <button class="btn-secondary" style=${{ padding: '6px 10px', fontSize: '12px' }} onClick=${onClose}><${Ico.Check} /> Listo</button>
         </div>
         <div class="sheet-modal-toolbar" style=${{ display: 'flex', gap: '8px' }}>
           <input id="new-fixed-name" type="text" value=${newName} onInput=${e => setNewName(e.target.value)} onKeyDown=${e => { if (e.key === 'Enter' && newName.trim()) { onAddFixed(newName); setNewName(''); } }} placeholder="Nuevo pago fijo (ej: Luz, Agua, Casa)…" />
-          <button class="btn-primary" style=${{ flex: '0 0 auto', padding: '8px 14px' }} onClick=${() => { if (newName.trim()) { onAddFixed(newName); setNewName(''); } }}>+ Agregar</button>
+          <button class="btn-primary" style=${{ flex: '0 0 auto', padding: '8px 14px' }} onClick=${() => { if (newName.trim()) { onAddFixed(newName); setNewName(''); } }}><${Ico.Plus} /> Agregar</button>
         </div>
         <div class="sheet-modal-body" style=${{ padding: '12px 16px' }}>
           ${allCats.length === 0 ? html`
-            <div style=${{ textAlign: 'center', color: 'var(--muted)', padding: '20px', fontSize: '13px' }}>Escribe arriba el nombre de tu primer pago fijo y toca <strong>+ Agregar</strong>.</div>
+            <div style=${{ textAlign: 'center', color: 'var(--muted)', padding: '20px', fontSize: '13px' }}>Escribe arriba el nombre de tu primer pago fijo y toca <strong>Agregar</strong>.</div>
           ` : allCats.map(cat => {
             const isFixed = fixedSet.has(SC.normCol(cat));
             return html`
@@ -1683,8 +1711,8 @@ function FixedModal({ allCats, fixedCats, lastAmounts, onToggle, onAddFixed, onC
                     ${lastAmounts[cat] != null ? `Último: RD$ ${SC.fmt(lastAmounts[cat])}` : 'Sin monto previo'}
                   </div>
                 </div>
-                <button type="button" onClick=${() => onToggle(cat)} class=${`status-pill ${isFixed ? 'active-listo' : ''}`} style=${{ padding: '6px 12px' }}>
-                  ${isFixed ? '📌 Fijo ✓' : 'Marcar fijo'}
+                <button type="button" onClick=${() => onToggle(cat)} class=${`status-pill icon-inline ${isFixed ? 'active-listo' : ''}`} style=${{ padding: '6px 12px' }}>
+                  ${isFixed ? html`<${Ico.Pin} size=${11} /> Fijo` : 'Marcar fijo'}
                 </button>
               </div>
             `;
@@ -1701,27 +1729,27 @@ function HelpModal({ onClose }) {
       <div class="sheet-modal-box" style=${{ maxWidth: '520px' }}>
         <div class="sheet-modal-head">
           <div>
-            <h3>❓ Cómo funciona la app</h3>
+            <h3 class="icon-inline"><${Ico.Help} size=${16} /> Cómo funciona la app</h3>
             <p style=${{ fontSize: '11px', color: 'var(--muted)' }}>Guía rápida de uso</p>
           </div>
-          <button class="btn-secondary" style=${{ padding: '6px 10px', fontSize: '12px' }} onClick=${onClose}>✕ Cerrar</button>
+          <button class="btn-secondary" style=${{ padding: '6px 10px', fontSize: '12px' }} onClick=${onClose}><${Ico.Close} /> Cerrar</button>
         </div>
         <div class="sheet-modal-body" style=${{ padding: '14px 16px', fontSize: '13px', lineHeight: 1.6 }}>
           <div class="setup-card">
             <h3>1. Configura tu sueldo y pagos fijos</h3>
-            <p>Escribe tu sueldo quincenal y toca <strong>📌 Fijar</strong>. Luego toca <strong>+ Poner pagos fijos</strong> para elegir los gastos que repites cada quincena.</p>
+            <p>Escribe tu sueldo quincenal y toca <strong>Fijar</strong>. Luego toca <strong>Poner pagos fijos</strong> para elegir los gastos que repites cada quincena.</p>
           </div>
           <div class="setup-card">
             <h3>2. Registra pagos con el último monto</h3>
-            <p>Al tocar <strong>+ Pagar</strong>, <strong>+ Agregar</strong> o <strong>↩ Últimos</strong>, se rellena el último monto registrado.</p>
+            <p>Al tocar <strong>Pagar</strong>, <strong>Agregar</strong> o <strong>Últimos</strong>, se rellena el último monto registrado.</p>
           </div>
           <div class="setup-card">
             <h3>3. Estados y colores en Google Sheets</h3>
-            <p>Cada pago debe marcarse como <strong>✓ Listo</strong> (verde en tu Sheet) o <strong>⏳ Pendiente</strong> (amarillo).</p>
+            <p>Cada pago debe marcarse como <strong>Listo</strong> (verde en tu Sheet) o <strong>Pendiente</strong> (amarillo).</p>
           </div>
           <div class="setup-card" style=${{ marginBottom: 0 }}>
             <h3>4. Análisis, Histórico y Columnas</h3>
-            <p>Usa la pestaña <strong>📊 Análisis</strong> para ver gráficos y exportar a WhatsApp/CSV, y <strong>⚙️ Columnas</strong> / <strong>📊 Sheet</strong> para administrar tu hoja.</p>
+            <p>Usa la pestaña <strong>Análisis</strong> para ver gráficos y exportar a texto o CSV, y <strong>Columnas</strong> / <strong>Sheet</strong> para administrar tu hoja.</p>
           </div>
         </div>
       </div>
@@ -1729,5 +1757,4 @@ function HelpModal({ onClose }) {
   `;
 }
 
-// ── Montar React 18 ──────────────────────────────────────────────
 ReactDOM.createRoot(document.getElementById('root')).render(html`<${App} />`);
