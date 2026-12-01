@@ -1274,7 +1274,7 @@ function renderApp() {
         <div class="summary-stat">
           <div style="display:flex;align-items:center;justify-content:space-between;gap:4px">
             <span class="stat-label">Sueldo quincenal</span>
-            <button type="button" onclick="fixDefaultSueldo()" title="Fijar este monto como sueldo por defecto" style="background:var(--primary-soft);border:1px solid rgba(99,102,241,0.3);color:#a5b4fc;font-size:10px;font-weight:600;padding:1px 6px;border-radius:6px;cursor:pointer">📌 Fijar</button>
+            <button type="button" onclick="fixDefaultSueldo()" title="Fijar este monto como sueldo por defecto" style="background:var(--primary-soft);border:1px solid rgba(99,102,241,0.3);color:#a5b4fc;font-size:10px;font-weight:600;padding:2px 6px;border-radius:6px;cursor:pointer;white-space:nowrap;flex-shrink:0">📌 Fijar</button>
           </div>
           <input class="sueldo-input" type="number" value="${state.sueldo}" oninput="onSueldoInput(this.value)" />
         </div>
