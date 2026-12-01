@@ -1,33 +1,82 @@
 # Pagos Recurrentes
 
-Aplicación web progresiva (PWA) para el control de pagos fijos y recurrentes por quincena, conectada directamente a Google Sheets sin servidor intermedio.
+Aplicación web progresiva (PWA) para el control de pagos fijos y variables por quincena, conectada directamente a Google Sheets sin servidor intermedio.
 
-**Demo en producción:** https://unknownrd.github.io/mis-gastos/
-
----
-
-## Descripción general
-
-Cada usuario se autentica con su cuenta de Google mediante OAuth 2.0 y trabaja exclusivamente sobre su propia hoja de cálculo en Google Drive. La aplicación detecta automáticamente los encabezados de la hoja, recuerda el último monto registrado para cada concepto y sincroniza los cambios directamente mediante la API de Google Sheets.
-
-### Características principales
-
-- **Último monto automático:** al agregar un concepto o cambiar de categoría, se sugiere automáticamente el último monto registrado para ese campo.
-- **Pagos fijos y variables:** lista de verificación de pagos fijos pendientes por quincena con control de estado obligatorio (`Listo` / `Pendiente`).
-- **Sueldo quincenal configurable:** cálculo en tiempo real del total comprometido, porcentaje utilizado y monto restante disponible, con opción para fijar el sueldo base por usuario.
-- **Navegación por quincena:** cambio entre quincenas (`15` y fin de mes), resumen detallado del periodo activo e histórico navegable.
-- **Visor de hoja integrado:** consulta y filtrado de la hoja de cálculo dentro de la misma interfaz, con indicación visual de estado por color de celda (`verde` para listo, `ámbar` para pendiente).
-- **Gestión de columnas:** creación, renombrado y eliminación de columnas directamente en Google Sheets, insertando nuevos campos antes de las columnas de totales y preservando el formato existente.
-- **Soporte multiusuario:** cada cuenta de Google mantiene sus propias configuraciones y hojas de forma aislada, con creación automática de una hoja base limpia para nuevos usuarios.
+**Acceso en línea:** https://unknownrd.github.io/mis-gastos/
 
 ---
 
-## Flujo de uso
+## Índice
 
-1. Iniciar sesión con Google.
-2. En el primer acceso de una cuenta nueva, crear una hoja base en Google Drive o vincular una existente mediante su URL o ID. En inicios posteriores, la aplicación recuerda la hoja configurada (y la localiza en Drive si se cambia de dispositivo).
-3. Definir los pagos fijos y fijar el sueldo quincenal base.
-4. Registrar los pagos de la quincena, marcar su estado (`Listo` o `Pendiente`) y guardar para actualizar Google Sheets.
+1. [Cómo funciona (guía paso a paso)](#cómo-funciona-guía-paso-a-paso)
+2. [Referencia rápida de botones y secciones](#referencia-rápida-de-botones-y-secciones)
+3. [Reglas de cálculo y sincronización](#reglas-de-cálculo-y-sincronización)
+4. [Capturas de pantalla](#capturas-de-pantalla)
+5. [Instalación como aplicación (PWA)](#instalación-como-aplicación-pwa)
+6. [Solución de problemas frecuentes](#solución-de-problemas-frecuentes)
+7. [Arquitectura técnica y despliegue propio](#arquitectura-técnica-y-despliegue-propio)
+
+---
+
+## Cómo funciona (guía paso a paso)
+
+### 1. Inicio de sesión
+Al abrir la aplicación, selecciona **Continuar con Google**. La autenticación se realiza en la misma ventana (sin ventanas emergentes) y solicita únicamente permisos de lectura/escritura sobre tus hojas de cálculo en Google Drive.
+
+### 2. Conexión de la hoja de cálculo (solo la primera vez)
+Si ingresas con una cuenta de Google nueva, la aplicación te ofrecerá dos opciones:
+- **Crear mi hoja nueva ahora:** genera automáticamente una hoja llamada `Mis Pagos Recurrentes` en tu Google Drive con las columnas base (`Fecha`, `Total Gastos`, `Sueldo Quincenal`, `Restante`, `Notas`).
+- **Conectar esta hoja:** permite vincular una hoja existente pegando su enlace o ID de Google Sheets y el nombre de la pestaña (por defecto `Hoja 2`).
+
+En accesos posteriores, la aplicación recuerda tu hoja automáticamente. Si inicias sesión desde otro teléfono o navegador, la busca en tu Google Drive de forma automática.
+
+### 3. Configuración inicial recomendada
+1. **Fijar sueldo quincenal:** escribe tu sueldo en el campo *Sueldo quincenal* y presiona **Fijar**. Ese monto quedará guardado como valor por defecto para todas las quincenas nuevas.
+2. **Definir pagos fijos:** presiona **+ Poner pagos fijos** (o **Editar fijos**) para agregar tus pagos fijos recurrentes (por ejemplo: *Casa*, *Internet*, *Transporte*) o marcar columnas existentes como fijas.
+
+### 4. Registro de una quincena
+- En la sección **Pagos fijos pendientes**, presiona **+ Pagar** junto a cada pago fijo para agregarlo a la quincena con su último monto registrado y marcado como **Listo**.
+- Para agregar pagos variables o adicionales, utiliza los accesos rápidos en **Otros pagos (Variables)** o el botón **+ Agregar** en la barra inferior.
+- Al seleccionar una categoría o cambiarla en una fila existente, el campo de monto se completa con el **último monto** registrado en tu historial (también puedes aplicarlo manualmente con el chip **Último** o el botón **Autocompletar** `↩`).
+- Cada fila debe tener un estado obligatorio: **Listo** o **Pendiente**.
+- Presiona **Guardar** en la barra inferior para enviar los cambios a Google Sheets.
+
+### 5. Consulta y edición de periodos anteriores
+- Usa las flechas **`◀`** y **`▶`** en la barra de fecha para moverte entre quincenas (`15` y fin de cada mes), o **Hoy** para volver a la quincena actual.
+- También puedes hacer clic directamente en cualquier fila de la tabla **Histórico de quincenas** o dentro del visor **Sheet** para abrir ese periodo.
+
+---
+
+## Referencia rápida de botones y secciones
+
+### Barra superior
+| Control | Función |
+| :--- | :--- |
+| **Sincronizar** | Vuelve a descargar toda la hoja desde Google Sheets y actualiza montos, histórico y columnas. |
+| **Columnas** | Abre el gestor para agregar nuevas columnas, renombrar encabezados o eliminar columnas existentes. |
+| **Sheet** | Abre el visor completo de tu hoja de cálculo dentro de la misma página, con buscador y salto directo por fecha. |
+| **Salir** | Cierra la sesión actual y limpia el estado temporal en memoria. |
+
+### Panel principal y barra inferior
+| Control / Sección | Función |
+| :--- | :--- |
+| **Restante disponible** | Diferencia en tiempo real entre el sueldo quincenal y el total de pagos registrados en la quincena. |
+| **Fijar** (junto al sueldo) | Guarda el monto ingresado como sueldo quincenal predeterminado del usuario. |
+| **Editar fijos / + Poner pagos fijos** | Permite agregar nuevos pagos fijos o alternar qué columnas aparecen en el listado de pendientes. |
+| **+ Agregar** | Añade una nueva fila de pago a la quincena activa. |
+| **`↩`** (Autocompletar) | Si la quincena está vacía, carga todos los pagos fijos con su último monto; si ya tiene filas, actualiza sus montos al último registrado. |
+| **Guardar** | Crea o actualiza la fila de la quincena en Google Sheets, copia el formato de la fila anterior y colorea las celdas según su estado. |
+
+---
+
+## Reglas de cálculo y sincronización
+
+- **Agrupación de quincenas:** las fechas registradas entre el día `1` y el `15` corresponden a la quincena del `15`; las fechas del `16` en adelante corresponden a la quincena de fin de mes. Si una fecha en tu hoja cae en día `13`, `14` o `28`, se agrupa correctamente en su quincena.
+- **Colores en Google Sheets:** al guardar, las celdas marcadas como **Listo** se colorean en verde suave y las marcadas como **Pendiente** en ámbar suave. Si eliminas un pago de la quincena y guardas, el color de esa celda se limpia. Al volver a cargar la quincena, la aplicación lee el color de la celda para restaurar su estado.
+- **Inserción de columnas nuevas:** toda columna nueva creada desde la aplicación se inserta automáticamente antes de `Total Gastos`, manteniendo `Total Gastos`, `Sueldo Quincenal`, `Restante` y `Notas` al final y heredando el formato de la hoja.
+- **Preservación de fórmulas:** al actualizar una fila existente, las columnas de sistema/conversión que no edita la aplicación permanecen intactas para no sobrescribir fórmulas.
+- **Moneda extranjera (`Dólares`):** los montos ingresados en la columna `Dólares` se excluyen de la suma directa en `RD$` del total quincenal.
+- **Aislamiento multiusuario:** cada cuenta de Google almacena sus propias configuraciones (`sheet_id`, categorías personalizadas, pagos fijos, sueldo base y caché de últimos montos) de forma independiente.
 
 ---
 
@@ -61,37 +110,44 @@ Cada usuario se autentica con su cuenta de Google mediante OAuth 2.0 y trabaja e
 
 ---
 
-## Instalación como PWA
+## Instalación como aplicación (PWA)
 
-- **Android (Chrome / Brave):** abrir https://unknownrd.github.io/mis-gastos/ y seleccionar **Instalar aplicación** o **Agregar a pantalla de inicio** desde el menú del navegador.
-- **Escritorio (Chrome / Edge / Brave):** abrir la URL y utilizar el botón de instalación en la barra de direcciones. *(En Brave puede ser necesario desactivar Shields para permitir las peticiones a las APIs de Google).*
-
----
-
-## Arquitectura y configuración técnica
-
-- **Autenticación:** flujo implícito de OAuth 2.0 en la misma ventana (`spreadsheets` y `drive.file`), evitando ventanas emergentes bloqueadas en navegadores móviles y modo standalone.
-- **Sincronización:** lectura en modo `UNFORMATTED_VALUE` para evitar errores de formato numérico o fechas seriales, mapeo dinámico de encabezados en la fila 1 y actualización por lotes (`batchUpdate`) para copiar formato de fila y aplicar colores de estado.
-- **Almacenamiento local:** preferencias de usuario (`sheet_id`, `custom_categories`, `fixed_cats`, `default_sueldo` y caché de últimos montos) separadas por correo electrónico en `localStorage`.
-
-### Despliegue propio en Google Cloud
-
-Si se desea desplegar una instancia independiente:
-
-1. Crear un proyecto en [Google Cloud Console](https://console.cloud.google.com/).
-2. Habilitar **Google Sheets API** y **Google Drive API** en la biblioteca de APIs.
-3. Configurar la pantalla de consentimiento OAuth y agregar los usuarios autorizados si permanece en modo prueba.
-4. Crear credenciales **OAuth 2.0 (Aplicación web)** registrando el dominio en **Orígenes de JavaScript autorizados** y **URIs de redireccionamiento autorizados**.
+- **Android (Chrome / Brave):** abre https://unknownrd.github.io/mis-gastos/, inicia sesión y selecciona **Instalar aplicación** o **Agregar a pantalla de inicio** desde el menú del navegador.
+- **Escritorio (Chrome / Edge / Brave):** abre la URL y haz clic en el ícono de instalación en la barra de direcciones.
 
 ---
 
-## Estructura del proyecto
+## Solución de problemas frecuentes
+
+- **En Brave no carga el inicio de sesión o falla la conexión:** desactiva **Shields** para el dominio `unknownrd.github.io` (ícono del león en la barra de direcciones) y recarga la página.
+- **Error `access_denied` al iniciar sesión con otra cuenta:** la aplicación OAuth en Google Cloud está en modo de prueba; agrega el correo Gmail del usuario en **Pantalla de consentimiento de OAuth → Usuarios de prueba** (o publica la aplicación en Google Cloud).
+- **Al entrar en un dispositivo nuevo pide conectar la hoja otra vez:** asegúrate de tener habilitada **Google Drive API** en el proyecto de Google Cloud Console para que la aplicación pueda localizar automáticamente tu hoja en Drive.
+- **No se ven los últimos cambios publicados:** presiona `Ctrl + Shift + R` en escritorio o recarga la página en el navegador móvil para actualizar el Service Worker.
+
+---
+
+## Arquitectura técnica y despliegue propio
+
+- **Frontend estático:** HTML5, CSS3 responsive y JavaScript puro (sin frameworks ni backend).
+- **Autenticación:** flujo implícito OAuth 2.0 en la misma ventana con alcances `spreadsheets` y `drive.file`.
+- **Almacenamiento remoto:** Google Sheets API v4 (`values.get` con `UNFORMATTED_VALUE`, `values.update`, `values.append`, `spreadsheets.create` y `spreadsheets.batchUpdate`).
+
+### Despliegue de una copia propia
+
+1. Haz un fork o copia este repositorio y habilita **GitHub Pages** desde la rama `main`.
+2. Crea un proyecto en [Google Cloud Console](https://console.cloud.google.com/).
+3. Habilita **Google Sheets API** y **Google Drive API** en la biblioteca de APIs.
+4. Configura la pantalla de consentimiento OAuth y agrega los correos permitidos en **Usuarios de prueba**.
+5. Crea un **ID de cliente OAuth 2.0 (Aplicación web)** registrando tu dominio en **Orígenes de JavaScript autorizados** y la URL de tu aplicación en **URIs de redireccionamiento autorizados**.
+6. Ingresa tu `Client ID` y `Sheet ID` desde la opción **Configurar Sheet / Client ID** en la pantalla de inicio (o configúralos en `DEFAULT_CONFIG` dentro de `app.js`).
+
+### Estructura del proyecto
 
 ```text
 mis-gastos-pwa/
-├── index.html          # Estructura principal y modales
+├── index.html          # Estructura principal, pantallas y modales
 ├── app.js              # Lógica de negocio, OAuth 2.0 y Google Sheets API
-├── styles.css          # Hoja de estilos responsive (escritorio y móvil)
+├── styles.css          # Estilos responsive (escritorio y móvil)
 ├── sw.js               # Service Worker (network-first con respaldo offline)
 ├── manifest.json       # Configuración PWA
 ├── icons/
@@ -101,18 +157,6 @@ mis-gastos-pwa/
 │   └── screenshots/    # Capturas de la aplicación
 └── README.md
 ```
-
----
-
-## Publicación en GitHub Pages
-
-```bash
-git add .
-git commit -m "Actualización"
-git push origin main
-```
-
-Al modificar archivos estáticos (`index.html`, `app.js`, `styles.css`), incrementar la versión de consulta (`?v=XX`) en `index.html` y `CACHE_NAME` en `sw.js` para forzar la actualización de caché en los clientes instalados.
 
 ---
 
