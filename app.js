@@ -1202,16 +1202,6 @@ function App() {
               <div class="section-title"><${Ico.Note} /> Notas</div>
             </div>
             <textarea id="notes-area" rows="2" placeholder="Notas adicionales de esta quincena…" value=${notas} onInput=${e => setNotas(e.target.value)}></textarea>
-
-            <div id="bottom-bar">
-              <div class="bottom-inner">
-                <button class="btn-primary" onClick=${() => handleAddRow()}><${Ico.Plus} /> Agregar</button>
-                <button class="btn-secondary" onClick=${handleApplyAllLasts} title="Rellenar con los últimos montos"><${Ico.Undo} /> Últimos</button>
-                <button class="btn-primary btn-save" onClick=${handleSaveToSheet} disabled=${saving}>
-                  <${Ico.Save} /> ${saving ? 'Guardando…' : 'Guardar'}
-                </button>
-              </div>
-            </div>
           </div>
         `}
 
@@ -1238,6 +1228,18 @@ function App() {
             onJumpDate=${handleJumpToDate}
           />
         `}
+      </div>
+    `}
+
+    ${screen === 'app' && activeTab === 'pagos' && html`
+      <div id="bottom-bar">
+        <div class="bottom-inner">
+          <button class="btn-primary" onClick=${() => handleAddRow()}><${Ico.Plus} /> Agregar</button>
+          <button class="btn-secondary" onClick=${handleApplyAllLasts} title="Rellenar con los últimos montos"><${Ico.Undo} /> Últimos</button>
+          <button class="btn-primary btn-save" onClick=${handleSaveToSheet} disabled=${saving}>
+            <${Ico.Save} /> ${saving ? 'Guardando…' : 'Guardar'}
+          </button>
+        </div>
       </div>
     `}
 
