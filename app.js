@@ -106,6 +106,7 @@ function App() {
   const [onboardingHidden, setOnboardingHidden] = useState(false);
   const [sueldoFixedFlag, setSueldoFixedFlag] = useState(false);
   const [autoCardsEnabled, setAutoCardsEnabled] = useState(true);
+  const [skippedCards, setSkippedCards] = useState([]);
   const cardsAutoCheckedRef = useRef(false);
   const [modal, setModal] = useState(null);
 
@@ -854,9 +855,34 @@ function App() {
     [period.date, rows, allCats]
   );
 
+  useEffect(() => {
+    if (!userEmail) { setSkippedCards([]); return; }
+    try {
+      const raw = localStorage.getItem(SC.userKeyFor(userEmail, `cards_skipped_${period.date}`));
+      const parsed = raw ? JSON.parse(raw) : [];
+      setSkippedCards(Array.isArray(parsed) ? parsed : []);
+    } catch {
+      setSkippedCards([]);
+    }
+  }, [userEmail, period.date]);
+
+  const skippedSet = useMemo(() => new Set(skippedCards), [skippedCards]);
+
+  const handleToggleSkipCard = cardId => {
+    setSkippedCards(prev => {
+      const exists = prev.includes(cardId);
+      const next = exists ? prev.filter(id => id !== cardId) : [...prev, cardId];
+      if (userEmail) {
+        localStorage.setItem(SC.userKeyFor(userEmail, `cards_skipped_${period.date}`), JSON.stringify(next));
+      }
+      showToast(exists ? 'Recordatorio reactivado' : 'Marcada sin deuda en esta quincena');
+      return next;
+    });
+  };
+
   const pendingCardAlerts = useMemo(
-    () => cardReminders.filter(c => (c.urgency === 'urgent' || c.urgency === 'soon') && c.rowState !== 'listo'),
-    [cardReminders]
+    () => cardReminders.filter(c => !skippedSet.has(c.id) && (c.urgency === 'urgent' || c.urgency === 'soon') && c.rowState !== 'listo'),
+    [cardReminders, skippedSet]
   );
 
   useEffect(() => {
@@ -868,7 +894,11 @@ function App() {
       cardsAutoCheckedRef.current = true;
       return;
     }
-    const hasHighlight = cardReminders.some(c => c.isAutoHighlight && c.rowState !== 'listo');
+    let curSkipped = [];
+    try {
+      curSkipped = JSON.parse(localStorage.getItem(SC.userKeyFor(userEmail, `cards_skipped_${period.date}`)) || '[]') || [];
+    } catch {}
+    const hasHighlight = cardReminders.some(c => !curSkipped.includes(c.id) && c.isAutoHighlight && c.rowState !== 'listo');
     if (!hasHighlight) {
       cardsAutoCheckedRef.current = true;
       return;
@@ -1152,7 +1182,12 @@ function App() {
                   ${pendingCardAlerts.length > 0 && html`<span class="badge-count pending">${pendingCardAlerts.length} aviso${pendingCardAlerts.length > 1 ? 's' : ''}</span>`}
                 </div>
                 <div class="cards-strip-sub">
-                  ${cardReminders.map(c => `${c.name}: ${c.dueDateText}`).join(' · ')}
+                  ${(() => {
+                    const active = cardReminders.filter(c => !skippedSet.has(c.id));
+                    return active.length === 0
+                      ? 'Todas las tarjetas marcadas sin deuda en esta quincena'
+                      : active.map(c => `${c.name}: ${c.dueDateText}`).join(' · ');
+                  })()}
                 </div>
               </div>
               <span class="cards-strip-cta">Ver</span>
@@ -1373,11 +1408,13 @@ function App() {
       <${CardsModal}
         periodLabel=${period.label}
         cards=${cardReminders}
+        skippedIds=${skippedCards}
         autoEnabled=${autoCardsEnabled}
         onToggleAuto=${next => {
           setAutoCardsEnabled(next);
           localStorage.setItem(SC.userKeyFor(userEmail, 'cards_auto'), next ? '1' : '0');
         }}
+        onToggleSkip=${handleToggleSkipCard}
         onRegister=${handleRegisterCardReminder}
         onDismissToday=${handleDismissCardsToday}
         onClose=${() => setModal(null)}
@@ -1857,77 +1894,96 @@ function HelpModal({ onClose }) {
   `;
 }
 
-function CardsModal({ periodLabel, cards, autoEnabled, onToggleAuto, onRegister, onDismissToday, onClose }) {
+function CardsModal({ periodLabel, cards, skippedIds = [], autoEnabled, onToggleAuto, onToggleSkip, onRegister, onDismissToday, onClose }) {
+  const skippedSet = new Set(skippedIds);
+  const orderedCards = [...cards].sort((a, b) => Number(skippedSet.has(a.id)) - Number(skippedSet.has(b.id)));
+
   return html`
     <div id="cards-modal" class="sheet-modal" onClick=${e => { if (e.target === e.currentTarget) onClose(); }}>
-      <div class="sheet-modal-box" style=${{ maxWidth: '640px' }}>
-        <div class="sheet-modal-head">
+      <div class="sheet-modal-box cards-modal-box" style=${{ maxWidth: '660px' }}>
+        <div class="sheet-modal-head cards-modal-head">
           <div>
             <h3 class="icon-inline"><${Ico.Card} size=${16} /> Tarjetas de Crédito y Cuotas <span class="badge-count" style=${{ marginLeft: '4px' }}>${periodLabel}</span></h3>
-            <p style=${{ fontSize: '11px', color: 'var(--muted)' }}>Fechas de corte, límites de pago y recordatorios en quincenas anteriores</p>
+            <p style=${{ fontSize: '11px', color: 'var(--muted)' }}>Cortes, límites de pago y opción de obviar si no debes</p>
           </div>
           <button type="button" class="btn-secondary" style=${{ flex: '0 0 auto', width: 'auto', padding: '6px 10px', fontSize: '12px' }} onClick=${onClose}><${Ico.Close} /> Cerrar</button>
         </div>
 
         <div class="sheet-modal-body" style=${{ padding: '14px 16px' }}>
           <div class="cards-modal-grid">
-            ${cards.map(card => html`
-              <div key=${card.id} class=${`credit-reminder-card accent-${card.accent} urgency-${card.urgency}`}>
-                <div class="credit-card-photo-wrap">
-                  <img src=${card.photo} alt=${card.name} />
-                  <span class="credit-bank-chip">${card.bank}</span>
-                  ${card.rowState === 'listo' ? html`
-                    <span class="credit-paid-chip icon-inline"><${Ico.Check} size=${11} /> Pagado</span>
-                  ` : card.rowState === 'pendiente' ? html`
-                    <span class="credit-pending-chip icon-inline"><${Ico.Clock} size=${11} /> Pendiente</span>
-                  ` : null}
-                </div>
+            ${orderedCards.map(card => {
+              const isSkipped = skippedSet.has(card.id);
+              return html`
+                <div key=${card.id} class=${`credit-reminder-card accent-${card.accent} urgency-${isSkipped ? 'skipped' : card.urgency} ${isSkipped ? 'is-skipped' : ''}`}>
+                  <div class="credit-card-photo-wrap">
+                    <img src=${card.photo} alt=${card.name} />
+                    <span class="credit-bank-chip">${card.bank}</span>
+                    ${isSkipped ? html`
+                      <span class="credit-skipped-chip">Sin deuda</span>
+                    ` : card.rowState === 'listo' ? html`
+                      <span class="credit-paid-chip icon-inline"><${Ico.Check} size=${11} /> Pagado</span>
+                    ` : card.rowState === 'pendiente' ? html`
+                      <span class="credit-pending-chip icon-inline"><${Ico.Clock} size=${11} /> Pendiente</span>
+                    ` : null}
+                  </div>
 
-                <div class="credit-card-body">
-                  <div class="credit-card-top">
-                    <div>
-                      <h4>${card.name}</h4>
-                      <span class=${`credit-status-pill urgency-${card.urgency}`}>${card.badge}</span>
+                  <div class="credit-card-body">
+                    <div class="credit-card-top">
+                      <div>
+                        <h4>${card.name}</h4>
+                        <span class=${`credit-status-pill urgency-${isSkipped ? 'skipped' : card.urgency}`}>
+                          ${isSkipped ? 'Sin deuda · Obviada esta quincena' : card.badge}
+                        </span>
+                      </div>
+                    </div>
+
+                    ${!isSkipped && html`
+                      <div class="credit-meta-grid">
+                        ${card.cutDay ? html`
+                          <div class="credit-meta-box is-cut">
+                            <span class="credit-meta-lbl">Corte mensual</span>
+                            <strong class="credit-meta-val">${card.cutDateText}</strong>
+                            <span class="credit-meta-sub">${card.cutRuleText}</span>
+                          </div>
+                        ` : html`
+                          <div class="credit-meta-box is-cut">
+                            <span class="credit-meta-lbl">Tipo de compromiso</span>
+                            <strong class="credit-meta-val">Cuotas mensuales</strong>
+                            <span class="credit-meta-sub">Recordatorio anticipado</span>
+                          </div>
+                        `}
+                        <div class="credit-meta-box is-due">
+                          <span class="credit-meta-lbl">Fecha límite de pago</span>
+                          <strong class="credit-meta-val">${card.dueDateText}</strong>
+                          <span class="credit-meta-sub">${card.dueRuleText}</span>
+                        </div>
+                      </div>
+
+                      <p class="credit-card-desc">${card.desc}</p>
+                    `}
+
+                    <div class="credit-card-actions">
+                      ${!isSkipped && (card.rowState === 'listo' ? html`
+                        <button type="button" class="btn-secondary" style=${{ padding: '7px 12px', fontSize: '12px', flex: '0 0 auto', width: 'auto' }} onClick=${() => onRegister(card)}>
+                          <${Ico.Check} size=${12} /> Listo en quincena (${SC.fmt(card.rowAmount)})
+                        </button>
+                      ` : html`
+                        <button type="button" class="btn-primary btn-card-cta" style=${{ padding: '7px 12px', fontSize: '12px', flex: '0 0 auto', width: 'auto' }} onClick=${() => onRegister(card)}>
+                          <${Ico.Plus} size=${12} /> ${card.rowState === 'pendiente' ? `Ir a pagar (${SC.labelOf(card.categoryToUse)})` : `Registrar en "${SC.labelOf(card.categoryToUse)}"`}
+                        </button>
+                      `)}
+                      <button
+                        type="button"
+                        class=${`btn-skip-card ${isSkipped ? 'is-reactivate' : ''}`}
+                        onClick=${() => onToggleSkip(card.id)}
+                      >
+                        ${isSkipped ? 'Reactivar recordatorio' : 'No debo (Obviar)'}
+                      </button>
                     </div>
                   </div>
-
-                  <div class="credit-meta-grid">
-                    ${card.cutDay ? html`
-                      <div class="credit-meta-box">
-                        <span class="credit-meta-lbl">Corte mensual</span>
-                        <strong class="credit-meta-val">${card.cutDateText}</strong>
-                        <span class="credit-meta-sub">${card.cutRuleText}</span>
-                      </div>
-                    ` : html`
-                      <div class="credit-meta-box">
-                        <span class="credit-meta-lbl">Tipo de compromiso</span>
-                        <strong class="credit-meta-val">Cuotas mensuales</strong>
-                        <span class="credit-meta-sub">Recordatorio anticipado</span>
-                      </div>
-                    `}
-                    <div class="credit-meta-box is-due">
-                      <span class="credit-meta-lbl">Fecha límite de pago</span>
-                      <strong class="credit-meta-val">${card.dueDateText}</strong>
-                      <span class="credit-meta-sub">${card.dueRuleText}</span>
-                    </div>
-                  </div>
-
-                  <p class="credit-card-desc">${card.desc}</p>
-
-                  <div class="credit-card-actions">
-                    ${card.rowState === 'listo' ? html`
-                      <button type="button" class="btn-secondary" style=${{ padding: '7px 12px', fontSize: '12px', flex: '0 0 auto', width: 'auto' }} onClick=${() => onRegister(card)}>
-                        <${Ico.Check} size=${12} /> Listo en quincena (${SC.fmt(card.rowAmount)})
-                      </button>
-                    ` : html`
-                      <button type="button" class="btn-primary" style=${{ padding: '7px 12px', fontSize: '12px', flex: '0 0 auto', width: 'auto' }} onClick=${() => onRegister(card)}>
-                        <${Ico.Plus} size=${12} /> ${card.rowState === 'pendiente' ? `Ir a pagar (${SC.labelOf(card.categoryToUse)})` : `Registrar en "${SC.labelOf(card.categoryToUse)}"`}
-                      </button>
-                    `}
-                  </div>
                 </div>
-              </div>
-            `)}
+              `;
+            })}
           </div>
         </div>
 

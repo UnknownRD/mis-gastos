@@ -822,31 +822,75 @@ body {
 }
 [data-theme="light"] .cards-strip-cta { color: var(--primary); }
 
+.cards-modal-head {
+  background: linear-gradient(135deg, rgba(16, 185, 129, 0.14), rgba(56, 189, 248, 0.14), rgba(99, 102, 241, 0.12));
+}
 .cards-modal-grid {
   display: flex; flex-direction: column; gap: 14px;
 }
 .credit-reminder-card {
+  position: relative;
   display: grid; grid-template-columns: 215px 1fr; gap: 14px;
   background: var(--surface-2);
   border: 1px solid var(--border);
-  border-radius: 14px;
-  padding: 12px;
-  transition: border-color 0.18s, box-shadow 0.18s;
+  border-radius: 16px;
+  padding: 13px;
+  overflow: hidden;
+  transition: transform 0.18s, border-color 0.2s, box-shadow 0.2s, opacity 0.2s;
+}
+.credit-reminder-card::before {
+  content: '';
+  position: absolute; left: 0; top: 0; bottom: 0; width: 4px;
+  background: var(--primary);
+}
+.credit-reminder-card.accent-emerald {
+  background: linear-gradient(135deg, rgba(16, 185, 129, 0.13), var(--surface-2) 58%);
+  border-color: rgba(16, 185, 129, 0.42);
+  box-shadow: 0 8px 24px rgba(16, 185, 129, 0.10);
+}
+.credit-reminder-card.accent-emerald::before {
+  background: linear-gradient(180deg, #34d399, #059669);
+}
+.credit-reminder-card.accent-teal {
+  background: linear-gradient(135deg, rgba(20, 184, 166, 0.13), var(--surface-2) 58%);
+  border-color: rgba(45, 212, 191, 0.42);
+  box-shadow: 0 8px 24px rgba(20, 184, 166, 0.10);
+}
+.credit-reminder-card.accent-teal::before {
+  background: linear-gradient(180deg, #2dd4bf, #0d9488);
+}
+.credit-reminder-card.accent-cobalt {
+  background: linear-gradient(135deg, rgba(56, 189, 248, 0.14), rgba(99, 102, 241, 0.08) 55%, var(--surface-2));
+  border-color: rgba(56, 189, 248, 0.45);
+  box-shadow: 0 8px 24px rgba(56, 189, 248, 0.12);
+}
+.credit-reminder-card.accent-cobalt::before {
+  background: linear-gradient(180deg, #38bdf8, #6366f1);
 }
 .credit-reminder-card.urgency-urgent {
-  border-color: rgba(245, 158, 11, 0.55);
-  box-shadow: 0 0 0 1px rgba(245, 158, 11, 0.12);
+  box-shadow: 0 0 0 1px rgba(245, 158, 11, 0.35), 0 10px 26px rgba(245, 158, 11, 0.14);
 }
-.credit-reminder-card.urgency-soon {
-  border-color: rgba(56, 189, 248, 0.45);
+.credit-reminder-card.is-skipped {
+  background: var(--surface);
+  border-color: var(--border);
+  box-shadow: none;
+  opacity: 0.68;
+}
+.credit-reminder-card.is-skipped::before {
+  background: var(--muted);
+  opacity: 0.45;
+}
+.credit-reminder-card.is-skipped .credit-card-photo-wrap img {
+  filter: grayscale(0.85) brightness(0.8);
 }
 .credit-card-photo-wrap {
   position: relative;
-  border-radius: 11px;
+  border-radius: 12px;
   overflow: hidden;
   aspect-ratio: 16 / 9;
   background: #0b1120;
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: 0 8px 18px rgba(0, 0, 0, 0.32);
   align-self: center;
 }
 .credit-card-photo-wrap img {
@@ -860,41 +904,50 @@ body {
   backdrop-filter: blur(6px);
   border: 1px solid rgba(255, 255, 255, 0.16);
 }
-.credit-paid-chip, .credit-pending-chip {
+.credit-paid-chip, .credit-pending-chip, .credit-skipped-chip {
   position: absolute; bottom: 8px; right: 8px;
   font-size: 10px; font-weight: 700;
   padding: 2px 8px; border-radius: 99px;
   backdrop-filter: blur(6px);
 }
 .credit-paid-chip {
-  background: rgba(16, 185, 129, 0.88); color: #022c22;
+  background: rgba(16, 185, 129, 0.92); color: #022c22;
 }
 .credit-pending-chip {
-  background: rgba(245, 158, 11, 0.9); color: #271502;
+  background: rgba(245, 158, 11, 0.94); color: #271502;
+}
+.credit-skipped-chip {
+  background: rgba(148, 163, 184, 0.9); color: #0f172a;
 }
 .credit-card-body {
   display: flex; flex-direction: column; justify-content: space-between; gap: 8px; min-width: 0;
 }
 .credit-card-top h4 {
-  font-size: 15px; font-weight: 700; color: var(--text); margin-bottom: 4px;
+  font-size: 15px; font-weight: 800; color: var(--text); margin-bottom: 4px; letter-spacing: -0.01em;
 }
 .credit-status-pill {
   display: inline-block; font-size: 11px; font-weight: 700;
-  padding: 2px 9px; border-radius: 99px;
+  padding: 3px 10px; border-radius: 99px;
 }
 .credit-status-pill.urgency-urgent {
-  background: var(--warning-soft); color: var(--warning);
-  border: 1px solid rgba(245, 158, 11, 0.4);
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.24), rgba(244, 63, 94, 0.20));
+  color: #fbbf24;
+  border: 1px solid rgba(245, 158, 11, 0.55);
 }
 .credit-status-pill.urgency-soon {
-  background: rgba(56, 189, 248, 0.14); color: #38bdf8;
-  border: 1px solid rgba(56, 189, 248, 0.35);
+  background: rgba(56, 189, 248, 0.18); color: #38bdf8;
+  border: 1px solid rgba(56, 189, 248, 0.48);
 }
 .credit-status-pill.urgency-advance,
 .credit-status-pill.urgency-info {
   background: var(--primary-soft); color: #a5b4fc;
-  border: 1px solid rgba(99, 102, 241, 0.32);
+  border: 1px solid rgba(99, 102, 241, 0.35);
 }
+.credit-status-pill.urgency-skipped {
+  background: rgba(148, 163, 184, 0.15); color: var(--muted);
+  border: 1px solid var(--border);
+}
+[data-theme="light"] .credit-status-pill.urgency-urgent { color: #b45309; }
 [data-theme="light"] .credit-status-pill.urgency-soon { color: #0369a1; }
 [data-theme="light"] .credit-status-pill.urgency-advance,
 [data-theme="light"] .credit-status-pill.urgency-info { color: var(--primary); }
@@ -904,18 +957,23 @@ body {
 }
 .credit-meta-box {
   background: var(--surface); border: 1px solid var(--border);
-  border-radius: 9px; padding: 7px 9px;
+  border-radius: 10px; padding: 7px 10px;
   display: flex; flex-direction: column; gap: 1px;
 }
+.credit-meta-box.is-cut {
+  border-color: rgba(56, 189, 248, 0.35);
+  background: linear-gradient(180deg, rgba(56, 189, 248, 0.08), var(--surface));
+}
 .credit-meta-box.is-due {
-  border-color: rgba(245, 158, 11, 0.32);
+  border-color: rgba(245, 158, 11, 0.45);
+  background: linear-gradient(180deg, rgba(245, 158, 11, 0.09), var(--surface));
 }
 .credit-meta-lbl {
   font-size: 10px; text-transform: uppercase; letter-spacing: 0.04em;
   color: var(--muted); font-weight: 700;
 }
 .credit-meta-val {
-  font-size: 12.5px; color: var(--text); font-weight: 700;
+  font-size: 12.5px; color: var(--text); font-weight: 800;
 }
 .credit-meta-sub {
   font-size: 10.5px; color: var(--muted);
@@ -926,6 +984,40 @@ body {
 .credit-card-actions {
   display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
 }
+.credit-reminder-card.accent-emerald .btn-card-cta {
+  background: linear-gradient(135deg, #10b981, #059669);
+  box-shadow: 0 4px 14px rgba(16, 185, 129, 0.35);
+}
+.credit-reminder-card.accent-teal .btn-card-cta {
+  background: linear-gradient(135deg, #14b8a6, #0d9488);
+  box-shadow: 0 4px 14px rgba(20, 184, 166, 0.35);
+}
+.credit-reminder-card.accent-cobalt .btn-card-cta {
+  background: linear-gradient(135deg, #0ea5e9, #6366f1);
+  box-shadow: 0 4px 14px rgba(14, 165, 233, 0.35);
+}
+.btn-skip-card {
+  background: transparent;
+  border: 1px solid var(--border-strong);
+  color: var(--muted);
+  border-radius: 10px;
+  padding: 7px 11px;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+.btn-skip-card:hover {
+  border-color: var(--text);
+  color: var(--text);
+  background: var(--surface);
+}
+.btn-skip-card.is-reactivate {
+  border-color: rgba(99, 102, 241, 0.45);
+  color: #a5b4fc;
+  background: var(--primary-soft);
+}
+[data-theme="light"] .btn-skip-card.is-reactivate { color: var(--primary); }
 .cards-modal-foot {
   display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
   padding: 11px 16px; border-top: 1px solid var(--border);
