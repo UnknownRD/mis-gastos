@@ -361,13 +361,230 @@ async function createCleanSpreadsheet() {
   return data.spreadsheetId;
 }
 
+// ── Recordatorios de Tarjetas de Crédito ─────────────────────────
+const CREDIT_CARDS_DEF = [
+  {
+    id: 'bhd-mc',
+    name: 'BHD MC STANDARD',
+    bank: 'Banco BHD',
+    photo: 'assets/cards/bhd-mc-standard.jpg',
+    accent: 'emerald',
+    cutDay: 12,
+    dueDay: 6,
+    isLastDayOfMonth: false,
+    matchCategories: ['Tarjeta de credito', 'BHD MC STANDARD', 'BHD MC'],
+    defaultCategory: 'Tarjeta de credito',
+  },
+  {
+    id: 'bhd-cuotas',
+    name: 'Cuotas BHD',
+    bank: 'Banco BHD',
+    photo: 'assets/cards/cuotas-bhd.jpg',
+    accent: 'teal',
+    cutDay: null,
+    dueDay: 6,
+    isLastDayOfMonth: false,
+    matchCategories: ['Cuotas', 'Cuotas BHD'],
+    defaultCategory: 'Cuotas',
+  },
+  {
+    id: 'qik',
+    name: 'Tarjeta Qik',
+    bank: 'Qik Banco Digital',
+    photo: 'assets/cards/qik-card.jpg',
+    accent: 'cobalt',
+    cutDay: 5,
+    dueDay: 31,
+    isLastDayOfMonth: true,
+    matchCategories: ['Qik', 'Tarjeta Qik', 'Tarjeta'],
+    defaultCategory: 'Qik',
+  },
+];
+
+function capMonthEs(dateObj) {
+  const m = dateObj.toLocaleString('es-DO', { month: 'long' });
+  return m.charAt(0).toUpperCase() + m.slice(1);
+}
+
+function fmtCardDateEs(dateObj) {
+  return `${dateObj.getDate()} de ${capMonthEs(dateObj)}`;
+}
+
+function diffCalendarDays(fromDate, toDate) {
+  const a = new Date(fromDate.getFullYear(), fromDate.getMonth(), fromDate.getDate());
+  const b = new Date(toDate.getFullYear(), toDate.getMonth(), toDate.getDate());
+  return Math.round((b - a) / 86400000);
+}
+
+function getCreditCardReminders(periodDateStr, todayInput = new Date(), rows = [], allCats = []) {
+  const parts = String(periodDateStr || '').split('-').map(Number);
+  const today = todayInput instanceof Date ? todayInput : new Date();
+  const py = parts[0] || today.getFullYear();
+  const pmZero = (parts[1] || (today.getMonth() + 1)) - 1;
+  const pd = parts[2] || (today.getDate() <= 15 ? 15 : new Date(py, pmZero + 1, 0).getDate());
+
+  const todayYMD = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+  const isCurrentPeriod = sameQuincena(periodDateStr, todayYMD);
+  const isFirstQuincena = pd <= 15;
+  const lastDayOfPeriodMonth = new Date(py, pmZero + 1, 0).getDate();
+
+  return CREDIT_CARDS_DEF.map(card => {
+    const matchedExisting = card.matchCategories
+      .map(mc => allCats.find(ac => normCol(ac) === normCol(mc)))
+      .find(Boolean);
+    const categoryToUse = matchedExisting || card.defaultCategory;
+    const matchedRow = (rows || []).find(r =>
+      card.matchCategories.some(mc => normCol(r.categoria) === normCol(mc))
+    );
+    const rowState = matchedRow ? (matchedRow.estado === 'listo' ? 'listo' : 'pendiente') : null;
+    const rowAmount = matchedRow ? parseNumeric(matchedRow.monto) : NaN;
+
+    let cutDateObj = card.cutDay ? new Date(py, pmZero, card.cutDay) : null;
+    let dueDateObj = null;
+    let badge = '';
+    let desc = '';
+    let urgency = 'info'; // urgent | soon | advance | info
+    let isAutoHighlight = false;
+    let daysToDue = null;
+    let daysToCut = null;
+
+    if (card.id === 'bhd-mc') {
+      const earlyDueWindow = isCurrentPeriod && today.getDate() <= 6;
+      if (earlyDueWindow) {
+        dueDateObj = new Date(py, pmZero, 6);
+        daysToDue = diffCalendarDays(today, dueDateObj);
+        daysToCut = diffCalendarDays(today, cutDateObj);
+        badge = daysToDue === 0
+          ? 'Límite de pago hoy · Día 6'
+          : daysToDue === 1
+            ? 'Vence mañana · Día 6'
+            : `Vence en ${daysToDue} días · Día 6`;
+        urgency = 'urgent';
+        isAutoHighlight = true;
+        desc = `Tu fecha límite de pago es el ${fmtCardDateEs(dueDateObj)}. El próximo corte de tu BHD MC STANDARD será el ${fmtCardDateEs(cutDateObj)}.`;
+      } else if (isFirstQuincena) {
+        dueDateObj = new Date(py, pmZero + 1, 6);
+        const cutDiff = isCurrentPeriod ? diffCalendarDays(today, cutDateObj) : null;
+        daysToCut = cutDiff;
+        daysToDue = isCurrentPeriod ? diffCalendarDays(today, dueDateObj) : null;
+
+        if (cutDiff !== null && cutDiff >= -2 && cutDiff <= 4) {
+          badge = cutDiff === 0
+            ? '¡Corte hoy! · Día 12'
+            : cutDiff === 1
+              ? 'Corte mañana · Día 12'
+              : cutDiff > 1
+                ? `Corte en ${cutDiff} días · Día 12`
+                : `Cortó el ${fmtCardDateEs(cutDateObj)}`;
+          urgency = 'soon';
+          isAutoHighlight = true;
+        } else {
+          badge = 'Corte día 12 · Anticipo ciclo';
+          urgency = 'advance';
+          isAutoHighlight = false;
+        }
+        desc = `Corte cerca del día 12 (${fmtCardDateEs(cutDateObj)}). Los consumos de este ciclo tienen fecha límite el ${fmtCardDateEs(dueDateObj)} (recordatorio previo).`;
+      } else {
+        dueDateObj = new Date(py, pmZero + 1, 6);
+        daysToDue = isCurrentPeriod ? diffCalendarDays(today, dueDateObj) : null;
+        badge = 'Quincena previa al pago · Día 6';
+        urgency = 'urgent';
+        isAutoHighlight = isCurrentPeriod;
+        desc = `Cortó el ${fmtCardDateEs(cutDateObj)}. Esta es la quincena anterior al vencimiento: paga antes del ${fmtCardDateEs(dueDateObj)}.`;
+      }
+    } else if (card.id === 'bhd-cuotas') {
+      const earlyDueWindow = isCurrentPeriod && today.getDate() <= 6;
+      if (earlyDueWindow) {
+        dueDateObj = new Date(py, pmZero, 6);
+        daysToDue = diffCalendarDays(today, dueDateObj);
+        badge = daysToDue === 0
+          ? 'Cuotas vencen hoy · Día 6'
+          : daysToDue === 1
+            ? 'Cuotas vencen mañana · Día 6'
+            : `Cuotas vencen en ${daysToDue} días`;
+        urgency = 'urgent';
+        isAutoHighlight = true;
+        desc = `Tus Cuotas BHD vencen el ${fmtCardDateEs(dueDateObj)}. Déjalas en Listo antes del día 6.`;
+      } else if (!isFirstQuincena) {
+        dueDateObj = new Date(py, pmZero + 1, 6);
+        daysToDue = isCurrentPeriod ? diffCalendarDays(today, dueDateObj) : null;
+        badge = 'Recordatorio quincena anterior · Día 6';
+        urgency = 'urgent';
+        isAutoHighlight = isCurrentPeriod;
+        desc = `Tus Cuotas BHD vencen el ${fmtCardDateEs(dueDateObj)}. Esta es la quincena anterior directa para pagarlas sin atraso.`;
+      } else {
+        dueDateObj = new Date(py, pmZero + 1, 6);
+        daysToDue = isCurrentPeriod ? diffCalendarDays(today, dueDateObj) : null;
+        badge = 'Recordatorio anticipado · Quincena previa';
+        urgency = 'advance';
+        isAutoHighlight = isCurrentPeriod && today.getDate() >= 10;
+        desc = `Recordatorio en quincenas anteriores: las Cuotas BHD vencen el ${fmtCardDateEs(dueDateObj)}. Ve apartando tu cuota quincenal.`;
+      }
+    } else if (card.id === 'qik') {
+      dueDateObj = new Date(py, pmZero, lastDayOfPeriodMonth);
+      daysToDue = isCurrentPeriod ? diffCalendarDays(today, dueDateObj) : null;
+      daysToCut = isCurrentPeriod ? diffCalendarDays(today, cutDateObj) : null;
+
+      if (isFirstQuincena) {
+        if (daysToCut !== null && daysToCut >= -2 && daysToCut <= 4) {
+          badge = daysToCut === 0
+            ? '¡Corte Qik hoy! · Día 5'
+            : daysToCut === 1
+              ? 'Corte Qik mañana · Día 5'
+              : daysToCut > 1
+                ? `Corte Qik en ${daysToCut} días`
+                : `Cortó el ${fmtCardDateEs(cutDateObj)}`;
+          urgency = 'soon';
+          isAutoHighlight = true;
+        } else {
+          badge = `Recordatorio previo · Vence el ${lastDayOfPeriodMonth}`;
+          urgency = 'advance';
+          isAutoHighlight = false;
+        }
+        desc = `Corte de Qik el ${fmtCardDateEs(cutDateObj)}. Recordatorio en quincena anterior: tu fecha límite de pago es el ${fmtCardDateEs(dueDateObj)}.`;
+      } else {
+        badge = isCurrentPeriod
+          ? (daysToDue === 0
+              ? `¡Vence hoy! · Día ${lastDayOfPeriodMonth}`
+              : daysToDue <= 5
+                ? `Vence en ${daysToDue} días · Día ${lastDayOfPeriodMonth}`
+                : `Vence fin de mes · Día ${lastDayOfPeriodMonth}`)
+          : `Vence el ${lastDayOfPeriodMonth} de este mes`;
+        urgency = (isCurrentPeriod && daysToDue <= 5) ? 'urgent' : 'soon';
+        isAutoHighlight = isCurrentPeriod;
+        desc = `Cortó el ${fmtCardDateEs(cutDateObj)}. Fecha límite de pago este mes: ${fmtCardDateEs(dueDateObj)} (día 31 o 30 según el mes).`;
+      }
+    }
+
+    return {
+      ...card,
+      cutDateText: cutDateObj ? fmtCardDateEs(cutDateObj) : 'Ciclo mensual BHD',
+      dueDateText: dueDateObj ? fmtCardDateEs(dueDateObj) : '',
+      dueRuleText: card.isLastDayOfMonth ? `Día ${lastDayOfPeriodMonth} (31 o 30)` : `Día ${card.dueDay} de cada mes`,
+      cutRuleText: card.cutDay ? `Día ${card.cutDay} de cada mes` : 'Vence el día 6',
+      badge,
+      desc,
+      urgency,
+      isAutoHighlight,
+      daysToDue,
+      daysToCut,
+      categoryToUse,
+      categoryExists: Boolean(matchedExisting),
+      rowState,
+      rowAmount: isNaN(rowAmount) ? null : rowAmount,
+    };
+  });
+}
+
 window.SheetsCore = {
   OWNER_EMAIL, DEFAULT_SUELDO, DEFAULT_CONFIG, SHEET_COLUMNS,
   FIXED_CATEGORIES, VARIABLE_CATEGORIES, SYSTEM_COLUMNS, OWNER_DEFAULT_LAST_AMOUNTS,
+  CREDIT_CARDS_DEF,
   labelOf, normCol, fmt, parseNumeric,
   formatPeriod, getCurrentPeriod, shiftPeriodObj, parseSheetDate, sameQuincena,
   buildColMap, getColIdx,
   getSavedToken, getAccessToken, saveTokenData, clearTokenData, captureHashToken, startRedirectSignIn,
   isOwnerEmail, userKeyFor, loadUserCustomCats, loadUserFixedCats, loadUserDefaultSueldo, computeCategories,
   sheetsFetch, findExistingAppSheetInDrive, createCleanSpreadsheet,
+  getCreditCardReminders,
 };

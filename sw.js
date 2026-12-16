@@ -1,4 +1,4 @@
-const CACHE_NAME = 'mis-gastos-v48';
+const CACHE_NAME = 'mis-gastos-v49';
 const ASSETS = [
   './',
   './index.html',
@@ -11,6 +11,9 @@ const ASSETS = [
   './vendor/htm.umd.js',
   './icons/icon-192.png',
   './icons/icon-512.png',
+  './assets/cards/bhd-mc-standard.jpg',
+  './assets/cards/cuotas-bhd.jpg',
+  './assets/cards/qik-card.jpg',
 ];
 
 self.addEventListener('install', event => {

@@ -49,6 +49,7 @@ const Ico = {
   ChevL: ({ size = 14 }) => html`<${Svg} size=${size} d="m15 18-6-6 6-6" />`,
   ChevR: ({ size = 14 }) => html`<${Svg} size=${size} d="m9 18 6-6-6-6" />`,
   Close: ({ size = 13 }) => html`<${Svg} size=${size} d=${['M18 6 6 18', 'm6 6 12 12']} />`,
+  Bell: ({ size = 13 }) => html`<${Svg} size=${size} d=${['M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9', 'M10.3 21a1.94 1.94 0 0 0 3.4 0']} />`,
 };
 
 function GoogleIcon() {
@@ -104,6 +105,8 @@ function App() {
   const [notas, setNotas] = useState('');
   const [onboardingHidden, setOnboardingHidden] = useState(false);
   const [sueldoFixedFlag, setSueldoFixedFlag] = useState(false);
+  const [autoCardsEnabled, setAutoCardsEnabled] = useState(true);
+  const cardsAutoCheckedRef = useRef(false);
   const [modal, setModal] = useState(null);
 
   const showToast = useCallback((msg, type = 'success') => {
@@ -298,6 +301,7 @@ function App() {
       setFixedCats(uFixed);
       setOnboardingHidden(localStorage.getItem(SC.userKeyFor(email, 'hide_onboarding')) === '1');
       setSueldoFixedFlag(localStorage.getItem(SC.userKeyFor(email, 'default_sueldo')) !== null);
+      setAutoCardsEnabled(localStorage.getItem(SC.userKeyFor(email, 'cards_auto')) !== '0');
 
       let targetSheetId = overrideSheetId;
       let targetSheetName = overrideSheetName;
@@ -389,6 +393,7 @@ function App() {
     setSheetError(null);
     setColMap(null);
     setModal(null);
+    cardsAutoCheckedRef.current = false;
     setScreen('auth');
   };
 
@@ -844,6 +849,63 @@ function App() {
     return list;
   }, [sheetRows, allCats, colMap]);
 
+  const cardReminders = useMemo(
+    () => SC.getCreditCardReminders(period.date, new Date(), rows, allCats),
+    [period.date, rows, allCats]
+  );
+
+  const pendingCardAlerts = useMemo(
+    () => cardReminders.filter(c => (c.urgency === 'urgent' || c.urgency === 'soon') && c.rowState !== 'listo'),
+    [cardReminders]
+  );
+
+  useEffect(() => {
+    if (screen !== 'app' || cardsAutoCheckedRef.current || !sheetRows) return;
+    if (!autoCardsEnabled) { cardsAutoCheckedRef.current = true; return; }
+    const now = new Date();
+    const todayKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    if (localStorage.getItem(SC.userKeyFor(userEmail, 'cards_dismissed_date')) === todayKey) {
+      cardsAutoCheckedRef.current = true;
+      return;
+    }
+    const hasHighlight = cardReminders.some(c => c.isAutoHighlight && c.rowState !== 'listo');
+    if (!hasHighlight) {
+      cardsAutoCheckedRef.current = true;
+      return;
+    }
+    const timer = setTimeout(() => {
+      cardsAutoCheckedRef.current = true;
+      setModal(cur => cur || 'cards');
+    }, 450);
+    return () => clearTimeout(timer);
+  }, [screen, sheetRows, autoCardsEnabled, userEmail, cardReminders]);
+
+  const handleRegisterCardReminder = async card => {
+    setModal(null);
+    setActiveTab('pagos');
+    const existing = rows.find(r => card.matchCategories.some(mc => SC.normCol(r.categoria) === SC.normCol(mc)));
+    if (existing) {
+      showToast(`${SC.labelOf(existing.categoria)} ya está en esta quincena`);
+      setTimeout(() => document.getElementById('rows-list')?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 140);
+      return;
+    }
+    if (card.categoryExists) {
+      handleAddRow(card.categoryToUse, 'pendiente');
+      showToast(`${SC.labelOf(card.categoryToUse)} agregado como pendiente`);
+    } else {
+      await handleAddCustomCategory(null, false, card.categoryToUse);
+    }
+    setTimeout(() => document.getElementById('rows-list')?.scrollIntoView({ behavior: 'smooth', block: 'end' }), 180);
+  };
+
+  const handleDismissCardsToday = () => {
+    const now = new Date();
+    const todayKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    localStorage.setItem(SC.userKeyFor(userEmail, 'cards_dismissed_date'), todayKey);
+    setModal(null);
+    showToast('Recordatorio pausado por hoy');
+  };
+
   const handleCopySummary = () => {
     const lines = [
       `Pagos — ${period.label}`,
@@ -889,6 +951,10 @@ function App() {
         ${screen === 'app' && html`
           <button id="btn-help" type="button" onClick=${() => setModal('help')} class="btn-top-sync" title="Cómo funciona la app">
             <${Ico.Help} /> <span>Ayuda</span>
+          </button>
+          <button id="btn-cards" type="button" onClick=${() => setModal('cards')} class="btn-top-cards" title="Cortes y límites de pago de tarjetas">
+            <${Ico.Card} size=${13} /> <span>Tarjetas</span>
+            ${pendingCardAlerts.length > 0 && html`<span class="alert-dot" aria-label="Recordatorios activos"></span>`}
           </button>
           <button id="btn-sync-all" type="button" onClick=${handleSyncAll} class="btn-top-sync" title="Sincronizar todo">
             <${Ico.Sync} /> <span>Sincronizar</span>
@@ -1073,6 +1139,23 @@ function App() {
                 <span id="summary-pct">${Math.round(pct)}% usado</span>
                 <span>RD$ ${SC.fmt(sueldoNum)}</span>
               </div>
+            </div>
+
+            <div id="cards-alert-strip" class=${`cards-strip ${pendingCardAlerts.length > 0 ? 'has-urgent' : ''}`} onClick=${() => setModal('cards')} role="button" tabIndex="0" onKeyDown=${e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setModal('cards'); } }}>
+              <div class="cards-strip-thumbs" aria-hidden="true">
+                ${cardReminders.map(c => html`<img key=${c.id} src=${c.photo} alt="" />`)}
+              </div>
+              <div class="cards-strip-text">
+                <div class="cards-strip-title">
+                  <${Ico.Bell} size=${12} />
+                  <span>Tarjetas & Cuotas BHD · Qik</span>
+                  ${pendingCardAlerts.length > 0 && html`<span class="badge-count pending">${pendingCardAlerts.length} aviso${pendingCardAlerts.length > 1 ? 's' : ''}</span>`}
+                </div>
+                <div class="cards-strip-sub">
+                  ${cardReminders.map(c => `${c.name}: ${c.dueDateText}`).join(' · ')}
+                </div>
+              </div>
+              <span class="cards-strip-cta">Ver</span>
             </div>
 
             <div class="section-header">
@@ -1285,6 +1368,21 @@ function App() {
     `}
 
     ${modal === 'help' && html`<${HelpModal} onClose=${() => setModal(null)} />`}
+
+    ${modal === 'cards' && html`
+      <${CardsModal}
+        periodLabel=${period.label}
+        cards=${cardReminders}
+        autoEnabled=${autoCardsEnabled}
+        onToggleAuto=${next => {
+          setAutoCardsEnabled(next);
+          localStorage.setItem(SC.userKeyFor(userEmail, 'cards_auto'), next ? '1' : '0');
+        }}
+        onRegister=${handleRegisterCardReminder}
+        onDismissToday=${handleDismissCardsToday}
+        onClose=${() => setModal(null)}
+      />
+    `}
 
     <footer id="creator-footer" class=${`creator-footer ${screen === 'app' && activeTab === 'pagos' ? 'with-bottom-bar' : ''}`}>
       <a href="https://github.com/UnknownRD" target="_blank" rel="noopener noreferrer" class="creator-link" title="GitHub de UnknownRD">
@@ -1750,8 +1848,101 @@ function HelpModal({ onClose }) {
             <p>Cada pago debe marcarse como <strong>Listo</strong> (verde en tu Sheet) o <strong>Pendiente</strong> (amarillo).</p>
           </div>
           <div class="setup-card" style=${{ marginBottom: 0 }}>
-            <h3>4. Análisis, Histórico y Columnas</h3>
-            <p>Usa la pestaña <strong>Análisis</strong> para ver gráficos y exportar a texto o CSV, y <strong>Columnas</strong> / <strong>Sheet</strong> para administrar tu hoja.</p>
+            <h3>4. Análisis, Tarjetas y Columnas</h3>
+            <p>Usa <strong>Análisis</strong> para gráficos y exportación, <strong>Tarjetas</strong> para fechas de corte/pago (BHD y Qik), y <strong>Columnas</strong> / <strong>Sheet</strong> para tu hoja.</p>
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function CardsModal({ periodLabel, cards, autoEnabled, onToggleAuto, onRegister, onDismissToday, onClose }) {
+  return html`
+    <div id="cards-modal" class="sheet-modal" onClick=${e => { if (e.target === e.currentTarget) onClose(); }}>
+      <div class="sheet-modal-box" style=${{ maxWidth: '640px' }}>
+        <div class="sheet-modal-head">
+          <div>
+            <h3 class="icon-inline"><${Ico.Card} size=${16} /> Tarjetas de Crédito y Cuotas <span class="badge-count" style=${{ marginLeft: '4px' }}>${periodLabel}</span></h3>
+            <p style=${{ fontSize: '11px', color: 'var(--muted)' }}>Fechas de corte, límites de pago y recordatorios en quincenas anteriores</p>
+          </div>
+          <button type="button" class="btn-secondary" style=${{ flex: '0 0 auto', width: 'auto', padding: '6px 10px', fontSize: '12px' }} onClick=${onClose}><${Ico.Close} /> Cerrar</button>
+        </div>
+
+        <div class="sheet-modal-body" style=${{ padding: '14px 16px' }}>
+          <div class="cards-modal-grid">
+            ${cards.map(card => html`
+              <div key=${card.id} class=${`credit-reminder-card accent-${card.accent} urgency-${card.urgency}`}>
+                <div class="credit-card-photo-wrap">
+                  <img src=${card.photo} alt=${card.name} />
+                  <span class="credit-bank-chip">${card.bank}</span>
+                  ${card.rowState === 'listo' ? html`
+                    <span class="credit-paid-chip icon-inline"><${Ico.Check} size=${11} /> Pagado</span>
+                  ` : card.rowState === 'pendiente' ? html`
+                    <span class="credit-pending-chip icon-inline"><${Ico.Clock} size=${11} /> Pendiente</span>
+                  ` : null}
+                </div>
+
+                <div class="credit-card-body">
+                  <div class="credit-card-top">
+                    <div>
+                      <h4>${card.name}</h4>
+                      <span class=${`credit-status-pill urgency-${card.urgency}`}>${card.badge}</span>
+                    </div>
+                  </div>
+
+                  <div class="credit-meta-grid">
+                    ${card.cutDay ? html`
+                      <div class="credit-meta-box">
+                        <span class="credit-meta-lbl">Corte mensual</span>
+                        <strong class="credit-meta-val">${card.cutDateText}</strong>
+                        <span class="credit-meta-sub">${card.cutRuleText}</span>
+                      </div>
+                    ` : html`
+                      <div class="credit-meta-box">
+                        <span class="credit-meta-lbl">Tipo de compromiso</span>
+                        <strong class="credit-meta-val">Cuotas mensuales</strong>
+                        <span class="credit-meta-sub">Recordatorio anticipado</span>
+                      </div>
+                    `}
+                    <div class="credit-meta-box is-due">
+                      <span class="credit-meta-lbl">Fecha límite de pago</span>
+                      <strong class="credit-meta-val">${card.dueDateText}</strong>
+                      <span class="credit-meta-sub">${card.dueRuleText}</span>
+                    </div>
+                  </div>
+
+                  <p class="credit-card-desc">${card.desc}</p>
+
+                  <div class="credit-card-actions">
+                    ${card.rowState === 'listo' ? html`
+                      <button type="button" class="btn-secondary" style=${{ padding: '7px 12px', fontSize: '12px', flex: '0 0 auto', width: 'auto' }} onClick=${() => onRegister(card)}>
+                        <${Ico.Check} size=${12} /> Listo en quincena (${SC.fmt(card.rowAmount)})
+                      </button>
+                    ` : html`
+                      <button type="button" class="btn-primary" style=${{ padding: '7px 12px', fontSize: '12px', flex: '0 0 auto', width: 'auto' }} onClick=${() => onRegister(card)}>
+                        <${Ico.Plus} size=${12} /> ${card.rowState === 'pendiente' ? `Ir a pagar (${SC.labelOf(card.categoryToUse)})` : `Registrar en "${SC.labelOf(card.categoryToUse)}"`}
+                      </button>
+                    `}
+                  </div>
+                </div>
+              </div>
+            `)}
+          </div>
+        </div>
+
+        <div class="cards-modal-foot">
+          <label class="cards-auto-toggle">
+            <input type="checkbox" checked=${autoEnabled} onChange=${e => onToggleAuto(e.target.checked)} />
+            <span>Mostrar alerta automática al iniciar</span>
+          </label>
+          <div style=${{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+            <button type="button" class="btn-secondary" style=${{ padding: '7px 12px', fontSize: '12px', flex: '0 0 auto', width: 'auto' }} onClick=${onDismissToday}>
+              No recordar hoy
+            </button>
+            <button type="button" class="btn-primary" style=${{ padding: '7px 14px', fontSize: '12px', flex: '0 0 auto', width: 'auto' }} onClick=${onClose}>
+              Entendido
+            </button>
           </div>
         </div>
       </div>
